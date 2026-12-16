@@ -16,13 +16,153 @@ func mapToView(_ p: CGPoint, imageSize: CGSize, viewSize: CGSize, fit: ContentFi
     return CGPoint(x: origin.x + p.x * shown.width, y: origin.y + p.y * shown.height)
 }
 
+/// Maps a view point back to a normalized image point (the inverse of `mapToView`).
+func mapFromView(_ p: CGPoint, imageSize: CGSize, viewSize: CGSize, fit: ContentFit) -> CGPoint {
+    guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
+    let sx = viewSize.width / imageSize.width
+    let sy = viewSize.height / imageSize.height
+    let scale = fit == .fill ? max(sx, sy) : min(sx, sy)
+    let shown = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    let origin = CGPoint(x: (viewSize.width - shown.width) / 2, y: (viewSize.height - shown.height) / 2)
+    return CGPoint(x: (p.x - origin.x) / shown.width, y: (p.y - origin.y) / shown.height)
+}
+
+/// A checkpoint line drawn over the video (normalized image coordinates).
+struct OverlayLine {
+    enum Shape {
+        /// Vertical line at x, from `fromY` up to the top of the image.
+        case vertical(x: CGFloat, fromY: CGFloat)
+        case horizontal(y: CGFloat)
+        /// From a point, through another, on to the edge of the image.
+        case ray(from: CGPoint, through: CGPoint)
+        case segment(from: CGPoint, to: CGPoint)
+        /// A closed outline through the points, lightly filled.
+        case polygon([CGPoint])
+    }
+
+    var shape: Shape
+    var color: Color
+    var dashed = false
+    var width: CGFloat = 2
+
+    /// Line along the spine (root up through the neck), drawn on the current
+    /// pose. At P2 the clubface should be parallel to it (checked by eye: the
+    /// club is not tracked yet).
+    static func spine(_ pose: BodyPose?) -> OverlayLine? {
+        guard let root = pose?.point(.root), let neck = pose?.point(.neck) else { return nil }
+        let top = CGPoint(x: root.x + (neck.x - root.x) * 1.3, y: root.y + (neck.y - root.y) * 1.3)
+        return OverlayLine(shape: .segment(from: root, to: top), color: .cyan, dashed: true)
+    }
+
+    /// The arm triangle at the top (from the reference video): the hands at the
+    /// apex, a side down each arm to its elbow, and the base from elbow to elbow.
+    /// The shape should stay whole: elbows about level, the trail elbow pointing
+    /// down, the gap between the elbows kept rather than flying apart or folding.
+    static func armTriangle(_ pose: BodyPose?) -> OverlayLine? {
+        guard let pose, let hands = pose.hands,
+              let left = pose.point(.leftElbow), let right = pose.point(.rightElbow) else { return nil }
+        return OverlayLine(shape: .polygon([hands, left, right]), color: Color(red: 0.45, green: 0.8, blue: 1),
+                           width: 3)
+    }
+
+    /// Live, the triangle shows only while the hands are up near the top
+    /// (above the neck), so it does not clutter address and impact.
+    static func liveArmTriangle(_ pose: BodyPose?) -> OverlayLine? {
+        guard let pose, let hands = pose.hands, let neck = pose.point(.neck), hands.y < neck.y else { return nil }
+        return armTriangle(pose)
+    }
+
+    /// The club shaft found in the picture, drawn like the tutor video: from the
+    /// club head down through the hands to the ground at the ball's depth.
+    static func shaft(_ reading: ShaftReading, analysis a: SwingAnalysis) -> OverlayLine {
+        let aspect = CGFloat(a.aspect), h = CGFloat(a.bodyHeight)
+        let head = reading.head ?? CGPoint(x: reading.grip.x + reading.direction.x * 0.45 * h / aspect,
+                                           y: reading.grip.y + reading.direction.y * 0.45 * h)
+        let ground = a.effectiveBall.flatMap { reading.groundPoint(atY: $0.y, aspect: aspect) }
+            ?? CGPoint(x: reading.grip.x - reading.direction.x * 0.7 * h / aspect,
+                       y: reading.grip.y - reading.direction.y * 0.7 * h)
+        return OverlayLine(shape: .segment(from: head, to: ground), color: .orange)
+    }
+
+    /// The checkpoint lines for a golfer's address pose.
+    ///
+    /// Down the line (from your reference image): the address shaft plane from
+    /// the ball up through the hands (needs the ball), the vertical line up from
+    /// the trail ankle (hands sit on it at the top), plus the hip line and head height.
+    /// Face-on: the head and pelvis start positions.
+    static func reference(address: BodyPose, angle: CameraAngle, handedness: Handedness, ball: CGPoint?) -> [OverlayLine] {
+        let g = ReferenceGeometry(address: address, handedness: handedness, ball: ball)
+        var lines: [OverlayLine] = []
+        switch angle {
+        case .downTheLine:
+            if let ball = g.ball, let hands = g.addressHands {
+                lines.append(OverlayLine(shape: .ray(from: ball, through: hands), color: .green))
+            }
+            if let ankle = g.trailAnkle {
+                lines.append(OverlayLine(shape: .vertical(x: ankle.x, fromY: ankle.y), color: .red))
+            }
+            if let hipX = g.hipX, let ankle = g.trailAnkle {
+                lines.append(OverlayLine(shape: .vertical(x: hipX, fromY: ankle.y), color: .orange, dashed: true))
+            }
+            if let headY = g.headY {
+                lines.append(OverlayLine(shape: .horizontal(y: headY), color: .white.opacity(0.7), dashed: true))
+            }
+        case .faceOn:
+            if let head = address.point(.nose) ?? address.point(.neck) {
+                lines.append(OverlayLine(shape: .vertical(x: head.x, fromY: 1), color: .white.opacity(0.7), dashed: true))
+            }
+            // Lead hip (前胯) at address: a short bar from above the hip to the
+            // thigh. By impact the lead hip should have moved up to or past it.
+            if let hip = address.point(handedness.leadHip) {
+                let body = address.point(.neck).map { hip.y - $0.y } ?? 0.25
+                lines.append(OverlayLine(shape: .segment(from: CGPoint(x: hip.x, y: hip.y - 0.25 * body),
+                                                         to: CGPoint(x: hip.x, y: hip.y + 0.6 * body)),
+                                         color: .blue, width: 7))
+            } else if let hipX = g.hipX {
+                lines.append(OverlayLine(shape: .vertical(x: hipX, fromY: 1), color: .orange, dashed: true))
+            }
+        case .unknown:
+            break
+        }
+        return lines
+    }
+}
+
+/// A smooth curve through points (Catmull-Rom), so a jittery track reads as an arc.
+func smoothPath(_ points: [CGPoint]) -> Path {
+    var path = Path()
+    guard points.count > 1 else { return path }
+    // Light averaging first: pose points jitter by a pixel or two.
+    let p = points.indices.map { i -> CGPoint in
+        let w = points[max(0, i - 1)...min(points.count - 1, i + 1)]
+        return CGPoint(x: w.map(\.x).reduce(0, +) / CGFloat(w.count), y: w.map(\.y).reduce(0, +) / CGFloat(w.count))
+    }
+    path.move(to: p[0])
+    for i in 0..<(p.count - 1) {
+        let p0 = p[max(0, i - 1)], p1 = p[i], p2 = p[i + 1], p3 = p[min(p.count - 1, i + 2)]
+        let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6)
+        let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
+        path.addCurve(to: p2, control1: c1, control2: c2)
+    }
+    return path
+}
+
 /// Draws the tracked skeleton, with the hands highlighted (club grip proxy).
+/// Lines are see-through so the golfer stays visible under them.
 struct SkeletonOverlay: View {
     let pose: BodyPose?
     let imageSize: CGSize
     var fit: ContentFit = .fill
-    /// Optional trail of recent hand positions, to see the swing arc.
+    /// Optional trail of hand positions, drawn as the hands' swing arc.
     var handTrail: [CGPoint] = []
+    var lines: [OverlayLine] = []
+    /// Tapped ball position, drawn as a ring.
+    var ball: CGPoint?
+    /// A joint to mark with a dot (the lead hip, face-on).
+    var marked: Joint?
+
+    /// How see-through the lines are.
+    static let lineOpacity = 0.55
 
     var body: some View {
         Canvas { context, size in
@@ -30,11 +170,43 @@ struct SkeletonOverlay: View {
                 mapToView(p, imageSize: imageSize, viewSize: size, fit: fit)
             }
 
+            for line in lines {
+                var path = Path()
+                switch line.shape {
+                case let .vertical(x, fromY):
+                    path.move(to: map(CGPoint(x: x, y: fromY)))
+                    path.addLine(to: map(CGPoint(x: x, y: 0)))
+                case let .horizontal(y):
+                    path.move(to: map(CGPoint(x: 0, y: y)))
+                    path.addLine(to: map(CGPoint(x: 1, y: y)))
+                case let .ray(from, through):
+                    let end = CGPoint(x: from.x + (through.x - from.x) * 4, y: from.y + (through.y - from.y) * 4)
+                    path.move(to: map(from))
+                    path.addLine(to: map(end))
+                case let .segment(from, to):
+                    path.move(to: map(from))
+                    path.addLine(to: map(to))
+                case let .polygon(points):
+                    guard let first = points.first else { continue }
+                    path.move(to: map(first))
+                    for p in points.dropFirst() { path.addLine(to: map(p)) }
+                    path.closeSubpath()
+                    context.fill(path, with: .color(line.color.opacity(0.15)))
+                }
+                let style = StrokeStyle(lineWidth: line.width, lineCap: line.width > 3 ? .butt : .round, lineJoin: .round,
+                                        dash: line.dashed ? [6, 5] : [])
+                context.stroke(path, with: .color(line.color.opacity(Self.lineOpacity)), style: style)
+            }
+
+            if let ball {
+                let c = map(ball)
+                context.stroke(Path(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16)),
+                               with: .color(.red.opacity(0.8)), lineWidth: 2)
+            }
+
             if handTrail.count > 1 {
-                var trail = Path()
-                trail.move(to: map(handTrail[0]))
-                for p in handTrail.dropFirst() { trail.addLine(to: map(p)) }
-                context.stroke(trail, with: .color(.yellow.opacity(0.7)), lineWidth: 3)
+                context.stroke(smoothPath(handTrail.map(map)), with: .color(.white.opacity(Self.lineOpacity)),
+                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             }
 
             guard let pose else { return }
@@ -44,14 +216,24 @@ struct SkeletonOverlay: View {
                 bones.move(to: map(pa))
                 bones.addLine(to: map(pb))
             }
-            context.stroke(bones, with: .color(.green), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            context.stroke(bones, with: .color(.green.opacity(Self.lineOpacity)),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
 
-            for (joint, point) in pose.joints {
+            for (_, point) in pose.joints {
                 let c = map(point)
-                let r: CGFloat = (joint == .leftWrist || joint == .rightWrist) ? 7 : 4
-                let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                context.fill(dot, with: .color(r > 4 ? .yellow : .white))
+                context.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)),
+                             with: .color(.white.opacity(0.7)))
             }
+
+            // Hands (the grip) and the marked joint: orange dots with a white rim.
+            func marker(_ p: CGPoint) {
+                let c = map(p), r: CGFloat = 6
+                let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                context.fill(dot, with: .color(.orange.opacity(0.85)))
+                context.stroke(dot, with: .color(.white.opacity(0.9)), lineWidth: 1.5)
+            }
+            if let marked, let p = pose.point(marked) { marker(p) }
+            if let hands = pose.hands { marker(hands) }
         }
         .allowsHitTesting(false)
     }

@@ -1,14 +1,19 @@
 import AVFoundation
 import CoreMedia
 
-/// A saved swing: the video plus the poses detected while it was recorded.
+/// A saved swing: the video, the poses detected in it, and its analysis.
 struct Recording: Identifiable, Hashable {
     let videoURL: URL
     var id: URL { videoURL }
     var posesURL: URL { videoURL.deletingPathExtension().appendingPathExtension("poses.json") }
+    var analysisURL: URL { videoURL.deletingPathExtension().appendingPathExtension("analysis.json") }
     var date: Date {
         (try? videoURL.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
     }
+    /// Recorded live by the coach (as opposed to imported from Photos).
+    var isAutoSaved: Bool { videoURL.lastPathComponent.hasPrefix("swing_") }
+
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
 
     static var directory: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -20,9 +25,14 @@ struct Recording: Identifiable, Hashable {
     static func all() -> [Recording] {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
-        return files.filter { $0.pathExtension == "mov" }
+        return files.filter { videoExtensions.contains($0.pathExtension.lowercased()) }
             .map(Recording.init(videoURL:))
             .sorted { $0.date > $1.date }
+    }
+
+    /// Deletes the oldest auto-saved swings beyond `count`. Imports are kept.
+    static func prune(keeping count: Int) {
+        for recording in all().filter(\.isAutoSaved).dropFirst(count) { recording.delete() }
     }
 
     func loadPoses() -> [BodyPose] {
@@ -30,9 +40,23 @@ struct Recording: Identifiable, Hashable {
         return (try? JSONDecoder().decode([BodyPose].self, from: data)) ?? []
     }
 
+    func loadAnalyses() -> [SwingAnalysis] {
+        guard let data = try? Data(contentsOf: analysisURL) else { return [] }
+        return (try? JSONDecoder().decode([SwingAnalysis].self, from: data)) ?? []
+    }
+
+    func save(poses: [BodyPose]) {
+        if let data = try? JSONEncoder().encode(poses) { try? data.write(to: posesURL) }
+    }
+
+    func save(analyses: [SwingAnalysis]) {
+        if let data = try? JSONEncoder().encode(analyses) { try? data.write(to: analysisURL) }
+    }
+
     func delete() {
         try? FileManager.default.removeItem(at: videoURL)
         try? FileManager.default.removeItem(at: posesURL)
+        try? FileManager.default.removeItem(at: analysisURL)
     }
 }
 
@@ -46,10 +70,12 @@ final class SwingRecorder {
     private var url: URL?
 
     var isRecording: Bool { url != nil }
+    /// Presentation time of the first frame in the file.
+    var startPTS: CMTime? { startTime }
 
     func start() throws {
         let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
         let url = Recording.directory.appendingPathComponent("swing_\(formatter.string(from: Date())).mov")
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         input = nil
@@ -94,23 +120,38 @@ final class SwingRecorder {
         poses.append(pose)
     }
 
-    func stop(completion: @escaping (Recording?) -> Void) {
+    /// Finishes the file and saves the poses and analyses (times already in video time).
+    func stop(analyses: [SwingAnalysis] = [], completion: @escaping (Recording?) -> Void) {
         guard let writer, let url else { return completion(nil) }
         let poses = self.poses
-        self.writer = nil
-        self.input = nil
-        self.url = nil
+        reset()
 
         guard writer.status == .writing else {
             writer.cancelWriting()
+            try? FileManager.default.removeItem(at: url)
             return completion(nil)
         }
         writer.finishWriting {
             let recording = Recording(videoURL: url)
-            if let data = try? JSONEncoder().encode(poses) {
-                try? data.write(to: recording.posesURL)
-            }
+            recording.save(poses: poses)
+            if !analyses.isEmpty { recording.save(analyses: analyses) }
             completion(writer.status == .completed ? recording : nil)
         }
+    }
+
+    /// Throws the clip away (no swing happened).
+    func cancel() {
+        guard let writer, let url else { return }
+        reset()
+        if writer.status == .writing { writer.cancelWriting() }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func reset() {
+        writer = nil
+        input = nil
+        url = nil
+        startTime = nil
+        poses = []
     }
 }

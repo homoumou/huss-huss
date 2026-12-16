@@ -1,27 +1,231 @@
-# Golf Swing Coach
+# huss huss
 
-Personal iPhone app that watches a golf swing through the camera, finds the
-P1–P9 positions and (later) speaks feedback to headphones after each swing.
+(The code, targets and bundle ids are still named GolfSwingCoach; only the name people see is huss huss.)
 
-## Status: step 1 of 4 (proof of concept)
+Personal iPhone app that watches your golf swing through the camera, finds the
+P1–P10 positions, checks your posture, and speaks the feedback into your
+headphones after each swing, so you never have to look at the screen.
 
-- Back camera at up to 120 fps (1080p, falls back to 720p, then the default format).
-- Apple Vision 2D body pose on device, drawn live as a skeleton, with a 2 s
-  trail of the hands (the club grip proxy).
-- Live readouts: camera fps, pose fps, spine tilt, lead arm angle, lead elbow bend.
-- Record button saves each swing to `Documents/Swings/` as a `.mov` (full frame
-  rate, so slow playback is real slow motion) plus a `.poses.json` pose track.
-- Replay screen: 1/8× to 1× speed, frame-by-frame stepping, skeleton and hand
-  path drawn over the video.
-- Files are visible in the Files app (On My iPhone > Swing Coach) for copying off.
+## How to use it
 
-## Plan
+1. Put the phone on a tripod (see *Filming* below) and open the app. It opens
+   in **standby**: the camera shows the picture so you can frame the shot, but
+   swings are not detected. Tap **Start** (the middle button), or with AirPods
+   in **press the stem once**, and the coach says "Detection on". Press again
+   (or tap **Stop**) to turn it off: "Detection off". It also turns itself off
+   after 5 minutes without a swing and says so. It stops while you are in
+   Swings or Replay.
+   The AirPods press is on by default (Settings › Headphones). While it is on
+   the app holds the audio, so music from other apps stops (iOS only sends
+   headphone presses to the app that is playing), and the phone does not lock
+   on the camera screen (a press can only reach an open app).
+2. Walk to the ball and set up. When you are still at address and fully in
+   frame you hear a chime (the first time, it says which view it sees instead).
+3. Swing. About 1–2 s after the finish it says the top fault ("You stood up
+   through impact…"), or "Good swing". After three swings in a row with the
+   same fault it adds a drill tip.
+4. If it can see you but not properly it tells you ("I can't see your feet…").
+   An empty picture is not announced, since the coach is always on.
 
-1. **Camera and pose tracking** (this commit).
-2. **Swing detection and P1–P9 tagging**: detect address stillness, swing
-   start/finish, and tag P1–P9 frames from the pose track.
-3. **Checks against the form checklist** in [`docs/swing-checklist.md`](docs/swing-checklist.md).
-4. **Spoken feedback** to AirPods after each swing (AVSpeechSynthesizer).
+Every swing is saved (newest 50) with its analysis. In **Swings** you can
+replay each one at 1/8× to 1×, jump to P1–P10, and see every check with its
+measurement. **Analyse video** (top right in Swings) runs the same analysis on
+a video from Photos, so you can check old range videos too.
+
+Settings (sliders button, top right): **language English / 中文** (the whole
+screen and the voice), right/left-handed, camera angle (auto, down the line,
+face-on), front camera, 1 or 2 faults per swing, **focus** on one check (said
+every swing, pass or fail), speak tempo, trail-elbow check, AirPods press to
+start / stop, save swings, and
+"show tracking details" (fps and joint angles over the picture). The button top
+left switches between the **back and front camera**.
+
+In Replay, the strip of P1–P10 thumbnails jumps to each position; a red or
+orange border means a check failed there.
+
+## Checks
+
+Down the line (from behind):
+
+| Check | What it looks for |
+|---|---|
+| Posture at impact | Spine tilt at P7 lost more than 8° from address (standing up) |
+| Posture after impact | Spine tilt lost more than 15° by P9 ("hold until 3 o'clock") |
+| Hands above head | Hands higher than the head at the top (P4) |
+| Hip line | Pelvis moved toward the ball at P4 or P7 |
+| Hands over the trail ankle | At the top the hands sit on the vertical line up from the right ankle |
+| Head height | Head dipped or rose at P4 or P7 |
+| Trail elbow down at the top | At P4 the right elbow is more than 4 % of body height above the left elbow (it flew up) |
+| Arm triangle at the top | At P4 the elbows are less than 20 % of body height apart (the triangle folded) |
+| Trail elbow (off by default) | Right elbow behind the right hip at P6 |
+| Shaft going back | At P3 (lead arm parallel) the shaft is steep: its line points inside the ball |
+| Shaft shallowing | At P5 (lead arm parallel coming down) it has shallowed: its line points outside the ball |
+| Down on the plane line | At P6 the hands are on or under the green address plane line, not above it |
+| Shaft in the follow-through | At P9 it exits steep again, pointing back inside the ball |
+
+Face-on: hip sway at the top, head sway / lunge, hanging back at impact, lead
+arm bent at the top, head height. Both views: tempo (backswing ÷ downswing),
+and **same pattern each swing** (the hand path at P2–P9 compared with your
+previous swing in the session).
+
+### Steep – shallow – steep (Kyle Morris tutor video)
+
+The four shaft checks above come from the tutor video: tour players go steep
+going back, shallow coming down, and steep again in the follow-through, and
+repeat that same pattern every swing whether they hit a draw or a fade. The
+drill tip for them is the video's alignment-stick drill (over the stick going
+back, under it coming down).
+
+The body model does not see the club, so the shaft is found in the picture
+itself (`Shaft/ShaftEstimator.swift`): the thin straight line leaving the
+hands, searched only in the directions a shaft can point at that position, so
+range lines and the horizon are not mistaken for it. Grey copies of the last
+3 s of frames are kept while coaching for this. Where the line is not clear
+(blur, the club against a busy background) the check is skipped, never
+guessed. The shaft checks also need the ball, which is **found by itself** at
+address (see below).
+
+Tested on the tutor video's swings of Tommy Fleetwood: the shaft was found
+correctly at P3, P4 and P5; at P9 against bright sky it was skipped.
+
+All checks compare each position with **your own address pose**, measured in
+body heights, so camera distance matters less. A check whose joints are not
+seen clearly is skipped, never guessed. The numbers are starting values in
+`CheckThresholds` (`Analysis/SwingChecks.swift`) and will need tuning on real
+swings.
+
+### Checkpoint lines
+
+Drawn live and in Replay. Down the line, from the reference images:
+
+- **Green slanted line**: the address shaft plane, from the ball up through the
+  hands (the tutor video's green line).
+- **Red circle**: the ball. Down the line it is **found automatically** the
+  moment you settle at address (`Shaft/BallFinder.swift`): a small white spot
+  on the ground beyond your toes, darker all round, about the size a ball
+  should be next to your body, and preferably next to the club head. White
+  shoes and range lines don't count. If two spots look equally like a ball it
+  takes the club head instead, or nothing. Tested on the tutor video: Tommy's
+  ball found in every frame where it is in the picture, nothing where it isn't.
+  White and **yellow / orange** balls both work: while you set up, the frames
+  keep their colour, and strong yellow or orange is lifted so a yellow range
+  ball stands out from grass even when it is no brighter than the grass in grey. You can still **tap the ball** (live or in
+  Replay) to set it by hand; a tapped ball wins until you clear it in
+  Settings.
+- **Orange line** (Replay, at P3, P5, P9): the shaft that was found, extended
+  past the hands to the ground, so you can see whether it points inside or
+  outside the ball.
+- **Red vertical line** up from the right ankle: the hands belong on it at the top.
+- **Orange dashed vertical**: the hip line. **White dashed**: head height at address.
+- **Cyan dashed line along the spine**: at P2 the clubface should be parallel
+  to it. Compare by eye for now (see limits).
+- **Clubface at the top (P4), Replay only**: a box in the top-right corner shows
+  the club head enlarged from the full-size video frame, with the lead
+  forearm's angle drawn through it as a yellow dashed line. The leading edge
+  parallel to it is square, more upright (toe hanging down) is open, flatter
+  (face turned to the sky) is closed (`Shaft/ClubfaceEstimator.swift`). When the
+  head's outline is clear, a red line marks the leading edge as read from the
+  picture, with an open / square / closed estimate; compare the red line with
+  the picture before trusting it. Leave room above your head in the picture, or
+  the club head at the top is cut off.
+- **Light-blue arm triangle** (live while the hands are above the neck; in
+  Replay from P3 through the top to P5): the
+  hands at the apex, a side down each arm to its elbow, and the base from elbow
+  to elbow, as in the reference video. At the top it should stay whole: elbows
+  about level, the trail elbow pointing down, the gap between the elbows kept
+  rather than the trail elbow flying out or the arms folding. It is drawn from
+  the tracked joints. On the reference video the joints traced the coach's
+  triangle to within a few pixels; there the right elbow sat 2–3 % of body
+  height below the left and the elbows were 29 % of body height apart, which
+  the two triangle checks use as the standard (thresholds still to be tuned on
+  real swings).
+
+Face-on:
+
+- **White dashed vertical**: your head at address.
+- **Blue bar at the lead hip (前胯)**: where your lead hip was at address, from
+  the belt to the thigh. The **orange dot** is your lead hip now: by impact it
+  should have moved up to or past the bar.
+
+Both views:
+
+- **Orange dot with a white rim**: your hands (the grip).
+- **White curve**: the hands' path. In Replay it draws from the takeaway of the
+  swing you are watching up to the frame shown, so at the finish you see the
+  whole arc; live it shows the last 2.5 s.
+- All lines and the skeleton are **see-through** (55 %), so you can still see
+  yourself and the club under them.
+- The club head's path is **not drawn yet**: following the club head frame by
+  frame with plain image analysis was tried and was not reliable (in the
+  blurred downswing it locks onto the arms and the background). It needs a
+  trained club-head detector.
+
+## Apple Watch hand speed
+
+Wear an Apple Watch (Series 9 or any watchOS 10+ watch) on your **lead wrist**
+(the left for a right-handed golfer) with huss huss installed on it (it is
+installed with the phone app; check the Watch app > My Watch if it is not).
+
+- When detection starts on the phone, the phone starts the watch app with a
+  **golf workout** (the only way a watch app can read fast motion and keep
+  running with your arm down); when detection stops, the workout ends.
+  You can also start and stop it on the watch.
+- The watch reads its motion sensors **200 times a second** (Series 9; 100 on
+  older watches) and finds each downswing: a burst of arm rotation above
+  about 340°/s. From the top of the backswing (where the hands are still) it
+  adds up the wrist's acceleration, turning it with the watch's own rotation,
+  and takes the **highest speed of the lead hand** before impact.
+- The phone pairs the watch's swing with the camera's swing by time (within
+  0.8 s), says the hand speed after the feedback — *"Hand speed 20 miles an
+  hour, 1 faster than your recent average"*, or in Chinese *"手速32公里，比最近
+  平均快2"* (km/h in Chinese, mph in English) — and shows it on the last-swing
+  card, in Swings and in Replay. A swing the camera missed is still spoken and
+  logged. The comparison is with the average of your last 10 swings, said
+  only when it differs by 1 or more.
+- **Swings** starts with the trend: the last 50 swings and the 10-swing
+  average, with the last, average and fastest. Tap a point for that swing.
+- Settings > Apple Watch: turn the watch off, or keep it but stop the spoken
+  hand speed.
+- **It is hand speed, not club-head speed.** Turning it into club-head speed
+  needs how much the club releases, which differs by player and swing (about
+  10–20 % error); comparing with a launch monitor later could calibrate it.
+  Tested on simulated swings (with forearm roll and sensor noise: within 1–2 %);
+  not yet on a real wrist. Two things to watch there: the strap lets the watch
+  move a little on the wrist, and near the bottom the hands pull about 12–16 g,
+  close to the top of the motion sensor's range, so very fast swings may read
+  a little low.
+
+## Battery and heat
+
+The camera, body tracking and screen all run while you practise, so the phone
+warms up. To keep that down:
+
+- **Detection is off until you start it** (Start button or AirPods press), and
+  turns itself off after 5 minutes without an address or a swing.
+- **Dark screen**: after 15 s without a touch, the screen goes black (the
+  backlight turns down too) with a small status dot. While detecting, the
+  detection and the voice carry on; **in standby the camera turns off too**, so
+  the phone does almost nothing until you press the AirPods. Tap anywhere to
+  wake it (that tap does not move the ball). Turn it off in Settings > Battery
+  and heat (then the camera stays on in standby).
+- **Body tracking slows down when nobody is in the picture** (6 a second) and
+  in standby with the screen awake (15 a second). As soon as you step in it runs at full speed:
+  slowing it while you set up was tried and lost swings (on the tutor video,
+  30 a second while setting up found one swing of two, 20 a second none).
+- **Grey frame copies** (for the shaft and ball finders) are only made with
+  someone in the picture.
+- Already there: if iOS reports the phone as hot, the camera drops from 120 to
+  60 fps.
+
+Also: keep the phone out of direct sun, take the case off, and don't charge it
+while you practise.
+
+## Filming
+
+- **Down the line**: phone at hand height (about waist), behind you on the line
+  extending back between your toe line and the ball, aimed at the target.
+- **Face-on**: phone at hand height, square to your chest, ball in the middle.
+- Whole body in frame, good light (120 fps blurs in low light).
 
 ## Build
 
@@ -34,32 +238,60 @@ open GolfSwingCoach.xcodeproj
 ```
 
 In Xcode, select the GolfSwingCoach target > Signing & Capabilities, pick your
-team (a free personal team works), then run on your phone. Run the unit tests
-with ⌘U.
+team (a free personal team works), then run on your phone. Do the same for the
+**SwingCoachWatch** target (bundle id `com.personal.GolfSwingCoach.watchkitapp`);
+both use the **HealthKit** capability (for the golf workout). Running the phone
+app installs the watch app on the paired watch. Run the unit tests
+with ⌘U (they use synthetic swings, so they run in the Simulator).
 
-## Filming setup
+For better Chinese or English voices, download an "Enhanced" voice in
+Settings > Accessibility > Spoken Content > Voices; the app picks the best one installed.
 
-From behind (down the line), phone at hand height (about waist), on the line
-extending back between your toe line and the ball, aimed at the target. See
-the checklist doc for why.
+The app icon is drawn by `tools/make-icon.swift`:
+`swift tools/make-icon.swift GolfSwingCoach/Assets.xcassets/AppIcon.appiconset/AppIcon.png`
 
 ## Code map
 
 | Path | What |
 |---|---|
-| `Camera/CameraManager.swift` | Capture session, frame rate, frame routing to Vision and recorder |
-| `Pose/PoseEstimator.swift` | Vision body pose → `BodyPose` (normalized, top-left origin) |
-| `Pose/BodyPose.swift` | Pose model, joints, handedness, skeleton bones |
-| `Pose/PoseGeometry.swift` | Aspect-correct angle math and `SwingMetrics` |
-| `Pose/PoseBuffer.swift` | Ring buffer of recent poses (input for step 2) |
-| `Recording/SwingRecorder.swift` | AVAssetWriter recording plus pose track JSON |
-| `Views/` | Live camera screen, overlay, HUD, recordings list, replay |
+| `Camera/CameraManager.swift` | Capture session, front/back camera, frame rate, coach mode, auto-saving each swing |
+| `Pose/PoseEstimator.swift` | Vision body pose → `BodyPose`, locks onto the golfer |
+| `Pose/PoseGeometry.swift` | Aspect-correct angle math |
+| `Swing/SwingDetector.swift` | Live state machine: framing, address, swing start, finish |
+| `Swing/PoseRate.swift` | How often body tracking runs (slower with nobody in the picture or in standby) |
+| `Swing/SwingPositions.swift` | Finds P1–P10 and tempo in a captured swing |
+| `Swing/CameraAngle.swift` | Down the line vs face-on from the address pose |
+| `Shaft/` | Grey frame store, the club-shaft finder, the ball finder and the top-of-swing clubface reader |
+| `Analysis/SwingChecks.swift` | Posture checks, thresholds, reference geometry |
+| `Analysis/FeedbackPlanner.swift` | Picks what to say after each swing |
+| `Coach/Phrases.swift` | Every spoken and on-screen phrase in English and Chinese |
+| `Coach/Standby.swift` | When the camera, screen and detection run (standby, auto-off) |
+| `Coach/VoiceCoach.swift` | Speech and chime through the headphones, AirPods press to start / stop |
+| `Import/VideoImporter.swift` | Analyse a video from Photos |
+| `Recording/SwingRecorder.swift` | Clip recording, poses and analysis JSON |
+| `Views/` | Live screen, overlay and lines, swings list (with the hand-speed trend), replay |
+| `../Shared/HandSpeed.swift` | Watch and phone: motion samples, swing finder and hand-speed integration, the message sent to the phone |
+| `Watch/` | Phone side of the watch: start/stop it, receive swings, the hand-speed log |
+| `../SwingCoachWatch/` | The watch app: golf workout, 200 Hz motion, sends each swing |
 
 ## Known limits
 
-- Vision tracks the body only, not the club. Shaft-plane checks (steep–shallow–steep)
-  will need club tracking later; until then the hands stand in for the grip.
-- Pose runs on the newest frame whenever the previous one finishes, so pose fps
-  can be lower than camera fps. The recording itself keeps every frame.
-- The 2D model can lose the wrists at the fastest part of the downswing; motion
-  blur at 120 fps in low light makes this worse. Film in good light.
+- **The clubface is only read at the top, and only as an estimate**; the shaft
+  only roughly: both are found by plain image analysis (shaft at P3, P4, P5
+  and P9), which needs daylight (short shutter) and a background that is not
+  too busy. The top-of-swing estimate is not spoken: the live camera keeps only
+  small frames, where the club head is a dozen pixels, so it is read in Replay
+  from the saved full-size video. It has been checked on drawn test pictures,
+  not yet on your own swings (the tutor reel has its status bar over the club
+  head at the top). The clubface at P2 still needs a custom Core ML club model
+  trained on labelled swing frames.
+- Slow-motion videos (like most coaching reels) are not analysed: the swing
+  timing limits are for real-time swings.
+- You need about half a second of stillness at address for the chime and the
+  saved clip. Swings without a clear pause are still analysed and spoken, but
+  not saved.
+- Pose runs on the newest frame whenever the previous one finishes (often
+  30–60 per second), and the 2D model can lose the wrists in the fastest part
+  of the downswing.
+- Left/right labels from Vision are less reliable from behind; checks that
+  need one specific side (trail elbow, lead arm) are the least trustworthy.
