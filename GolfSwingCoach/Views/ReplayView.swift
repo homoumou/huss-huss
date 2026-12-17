@@ -242,8 +242,7 @@ struct TopClubInset: View {
                 }
             }
             .frame(width: 150, height: 150)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.6), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Text(verdictText)
                 .font(.caption.weight(.semibold))
@@ -255,8 +254,8 @@ struct TopClubInset: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 150)
-        .padding(8)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .padding(10)
+        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var verdictText: String {
@@ -335,30 +334,27 @@ struct ReplayView: View {
                 }
             }
             .padding(.top, 12)
-            .background(Theme.deep)
+            .background(Color(uiColor: .systemBackground))
             .layoutPriority(1)
         }
         .background(Color.black)
         .navigationTitle(L("Replay", "回放"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(Theme.deep, for: .navigationBar)
+        // The system bar background, so the title does not sit on the video.
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            if let a = model.analysis {
-                ToolbarItem(placement: .topBarTrailing) { Chip(text: a.angle.name(language)) }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showGuides.toggle() } label: {
                     Label(showGuides ? L("Hide guide lines", "关掉指示线") : L("Show guide lines", "显示指示线"),
                           systemImage: showGuides ? "eye" : "eye.slash")
+                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Label(L("Delete", "删除"), systemImage: "trash")
                 }
-                .tint(Theme.major)
             }
         }
         .confirmationDialog(L("Delete this swing?", "删除这一杆？"), isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -406,9 +402,10 @@ struct ReplayView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Theme.green.opacity(0.9), in: Capsule())
+                        .padding(.vertical, 7)
+                        .glass(in: Capsule())
                 }
             }
             .padding(10)
@@ -436,8 +433,8 @@ struct ReplayView: View {
             } label: {
                 Text(speedLabel)
                     .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .frame(width: 58, height: 36)
-                    .background(.white.opacity(0.1), in: Capsule())
+                    .frame(width: 58, height: 34)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
             }
             Spacer()
             Button { model.step(frames: -1) } label: { Image(systemName: "backward.frame.fill") }
@@ -445,10 +442,10 @@ struct ReplayView: View {
             Spacer()
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title2)
-                    .foregroundStyle(Theme.deep)
+                    .font(.system(size: 34))
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: 58, height: 58)
-                    .background(Theme.bright, in: Circle())
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(model.isPlaying ? L("Pause", "暂停") : L("Play", "播放"))
             Spacer()
@@ -457,8 +454,8 @@ struct ReplayView: View {
             Spacer()
             Color.clear.frame(width: 58, height: 36)
         }
-        .font(.title3)
-        .foregroundStyle(.white)
+        .font(.title2)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 24)
     }
 
@@ -502,15 +499,15 @@ struct PositionStrip: View {
     private func tile(_ p: PPosition) -> some View {
         let isCurrent = model.currentPosition == p
         let severity = model.severity(at: p)
-        let border: Color = severity.map { $0 == .ok ? Theme.bright.opacity(0.6) : Theme.color($0) }
-            ?? .white.opacity(0.15)
+        let border: Color = severity.map { $0 == .ok ? Color.green.opacity(0.6) : Theme.color($0) }
+            ?? .clear
         return VStack(spacing: 4) {
             ZStack(alignment: .topLeading) {
                 Group {
                     if let image = model.thumbnails[p] {
                         Image(uiImage: image).resizable().scaledToFill()
                     } else {
-                        Rectangle().fill(.white.opacity(0.06))
+                        Rectangle().fill(Color(uiColor: .tertiarySystemFill))
                             .overlay(ProgressView().controlSize(.small))
                     }
                 }
@@ -520,12 +517,13 @@ struct PositionStrip: View {
                     .font(.system(size: 10, weight: .heavy))
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(.white)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .padding(3)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isCurrent ? .white : border, lineWidth: isCurrent ? 3 : 2))
+                .stroke(isCurrent ? Color.white : border, lineWidth: isCurrent ? 2.5 : 1.5))
             Text(p.short(language))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(isCurrent ? .white : .secondary)
@@ -547,7 +545,7 @@ struct PositionSlider: View {
                 ForEach(model.analysis?.positions ?? [], id: \.position) { mark in
                     let x = inset + width * CGFloat(mark.time / max(model.duration, 0.01))
                     Capsule()
-                        .fill(mark.position == .p4 || mark.position == .p7 ? Theme.accent : .white.opacity(0.6))
+                        .fill(mark.position == .p4 || mark.position == .p7 ? Color.yellow : .secondary)
                         .frame(width: 2, height: 8)
                         .position(x: x, y: geo.size.height / 2)
                 }
@@ -604,10 +602,11 @@ struct FindingsList: View {
         return HStack(spacing: 8) {
             Text(faults == 0 ? L("No faults", "没有问题") : L("\(faults) to work on", "\(faults) 个问题"))
                 .font(.headline)
-                .foregroundStyle(faults == 0 ? Theme.bright : .white)
+                .foregroundStyle(faults == 0 ? Color.green : .primary)
             Spacer()
+            Chip(text: analysis.angle.name(language))
             if let mode = analysis.mode {
-                Chip(text: mode.short(language), color: Theme.accent.opacity(0.35))
+                Chip(text: mode.short(language), color: .yellow.opacity(0.3))
             } else if let tempo = analysis.tempo {
                 Chip(text: String(format: L("Tempo %.1f:1", "节奏 %.1f:1"), tempo))
             }
@@ -624,8 +623,7 @@ struct FindingsList: View {
         let h = analysis.handedness
         let color = Theme.color(f.severity)
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: f.severity == .ok ? "checkmark.circle.fill"
-                  : f.severity == .major ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: Theme.symbol(f.severity))
                 .foregroundStyle(color)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 3) {
@@ -646,7 +644,7 @@ struct FindingsList: View {
             }
         }
         .padding(12)
-        .background(.white.opacity(f.isFault ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
     }
 }

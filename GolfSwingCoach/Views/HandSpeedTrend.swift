@@ -8,7 +8,7 @@ struct HandSpeedTrend: View {
     let language: CoachLanguage
 
     /// Colors checked for colour-blind separation and contrast on the dark
-    /// green card (dataviz validator, dark mode).
+    /// list row (dataviz validator, dark mode).
     static let swingColor = Color(hex: 0x3B9AD0)
     static let averageColor = Color(hex: 0xC2931A)
     static let shown = 50
@@ -61,7 +61,7 @@ struct HandSpeedTrend: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .card()
+        .padding(.vertical, 6)
     }
 
     private var legend: some View {
@@ -191,6 +191,6 @@ private struct SwingDot: View {
         Circle()
             .fill(HandSpeedTrend.swingColor)
             .frame(width: 8, height: 8)
-            .overlay(Circle().stroke(Color(hex: 0x06140F), lineWidth: 2).frame(width: 12, height: 12))
+            .overlay(Circle().stroke(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2).frame(width: 12, height: 12))
     }
 }

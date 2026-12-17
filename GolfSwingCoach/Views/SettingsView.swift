@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage("frontCamera") private var frontCamera = false
     @AppStorage("showTracking") private var showTracking = false
     @AppStorage("showGuides") private var showGuides = true
+    @AppStorage("guideOpacity") private var guideOpacity = SkeletonOverlay.defaultOpacity
     @AppStorage("autoDark") private var autoDark = true
     @AppStorage("headphoneControl") private var headphoneControl = true
     @AppStorage("watchHandSpeed") private var watchHandSpeed = true
@@ -33,7 +34,6 @@ struct SettingsView: View {
                         ForEach(CoachLanguage.allCases) { Text($0.displayName).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
                 } header: {
                     Text(L("Language (screen and voice)", "语言（画面和语音）"))
                 }
@@ -127,12 +127,30 @@ struct SettingsView: View {
 
                 Section {
                     Toggle(L("Show guide lines", "显示指示线"), isOn: $showGuides)
+                    if showGuides {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(L("Line opacity", "线条不透明度"))
+                                Spacer()
+                                Text("\(Int((guideOpacity * 100).rounded()))%")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            Slider(value: $guideOpacity, in: 0.15...1) {
+                                Text(L("Line opacity", "线条不透明度"))
+                            } minimumValueLabel: {
+                                Image(systemName: "circle.dotted").foregroundStyle(.secondary)
+                            } maximumValueLabel: {
+                                Image(systemName: "circle").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     Toggle(L("Show tracking details", "显示追踪数据"), isOn: $showTracking)
                 } header: {
                     Text(L("Display", "显示"))
                 } footer: {
-                    Text(L("Guide lines: the reference and check lines, the hand trail and the ball ring, live and in Replay. The skeleton stays. The eye button on the main screen and in Replay switches them too.",
-                           "指示线：实时画面和回放里的参考线、检查线、手的轨迹和球的红圈。骨架照常显示。主画面和回放右上角的眼睛按钮也能开关。"))
+                    Text(L("Guide lines: the reference and check lines, the hand trail and the ball ring, live and in Replay. The skeleton stays. The eye button on the main screen and in Replay switches them too. Opacity applies to the skeleton as well; lower lets more of you show through.",
+                           "指示线：实时画面和回放里的参考线、检查线、手的轨迹和球的红圈。骨架照常显示。主画面和回放右上角的眼睛按钮也能开关。不透明度对骨架也有效，调低线条更淡，人看得更清楚。"))
                 }
 
                 Section(L("Filming", "拍摄方法")) {
@@ -145,8 +163,6 @@ struct SettingsView: View {
                 }
                 .font(.footnote)
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
             .navigationTitle(L("Settings", "设置"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

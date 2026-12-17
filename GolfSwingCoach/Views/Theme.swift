@@ -1,22 +1,29 @@
 import SwiftUI
 
-/// Colours and shared styles, taken from the app icon.
+/// Colours and shared styles. System colours where iOS has one, so the app
+/// looks like the rest of the phone; the brand green is the tint.
 enum Theme {
     static let deep = Color(hex: 0x0B2E24)
     static let green = Color(hex: 0x16624A)
     static let fairway = Color(hex: 0x2E9A5E)
     static let bright = Color(hex: 0x3DDC84)
-    static let accent = Color(hex: 0xFFD23F)
-    static let major = Color(hex: 0xFF5A4E)
-    static let minor = Color(hex: 0xFFA53D)
-
-    static let background = LinearGradient(colors: [deep, Color(hex: 0x0F3D30)], startPoint: .top, endPoint: .bottom)
+    static let accent = Color.yellow
+    static let major = Color.red
+    static let minor = Color.orange
 
     static func color(_ severity: Severity) -> Color {
         switch severity {
         case .major: return major
         case .minor: return minor
-        case .ok: return bright
+        case .ok: return .green
+        }
+    }
+
+    static func symbol(_ severity: Severity) -> String {
+        switch severity {
+        case .major: return "exclamationmark.octagon.fill"
+        case .minor: return "exclamationmark.triangle.fill"
+        case .ok: return "checkmark.circle.fill"
         }
     }
 }
@@ -28,19 +35,31 @@ extension Color {
     }
 }
 
-/// A rounded translucent card that reads well over the camera picture.
+extension View {
+    /// The system's see-through background for controls over the camera:
+    /// Liquid Glass on iOS 26 and later, a blurred material before that.
+    @ViewBuilder
+    func glass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            background(.ultraThinMaterial, in: shape)
+        }
+    }
+}
+
+/// A rounded see-through card that reads well over the camera picture.
 struct CardBackground: ViewModifier {
     var padding: CGFloat = 14
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.08)))
+            .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 
-/// Round icon button used over the camera.
+/// Round icon button used over the camera, like the Camera app's.
 struct CircleIconButton: View {
     let systemName: String
     var size: CGFloat = 44
@@ -49,26 +68,27 @@ struct CircleIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: size * 0.42, weight: .semibold))
+                .font(.system(size: size * 0.4, weight: .medium))
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: size, height: size)
-                .background(.black.opacity(0.55), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.1)))
+                .glass(in: Circle(), interactive: true)
         }
         .foregroundStyle(.white)
     }
 }
 
-/// Small label chip, e.g. "Down the line" or "Tempo 2.9 : 1".
+/// Small label, e.g. "Down the line" or "Tempo 2.9 : 1".
 struct Chip: View {
     let text: String
-    var color: Color = .white.opacity(0.15)
+    var color: Color?
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(color, in: Capsule())
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color == nil ? .secondary : .primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color ?? Color(uiColor: .tertiarySystemFill), in: Capsule())
     }
 }
 
@@ -153,9 +173,9 @@ extension DetectorPhase {
     var color: Color {
         switch self {
         case .noGolfer: return .gray
-        case .settingUp: return Theme.minor
-        case .address: return Theme.bright
-        case .swinging: return Theme.accent
+        case .settingUp: return .orange
+        case .address: return .green
+        case .swinging: return .yellow
         }
     }
 }

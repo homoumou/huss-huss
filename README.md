@@ -120,6 +120,7 @@ Drawn live and in Replay. Down the line, from the reference images:
   past the hands to the ground, so you can see whether it points inside or
   outside the ball.
 - **Eye button** (top right, live and in Replay; also Settings › Display): turns every guide line, the hand trail and the ball ring off or on. The skeleton stays.
+- **Line opacity** (Settings › Display, default 40 %): how solid the guide lines and skeleton are. Lines are thin and see-through so the golfer shows under them.
 - **Red vertical line** up from the right ankle: the hands belong on it at the top.
 - **Yellow line** (Replay, around the top): the left arm, extended past the
   shoulder. It should run parallel to the green address shaft line.

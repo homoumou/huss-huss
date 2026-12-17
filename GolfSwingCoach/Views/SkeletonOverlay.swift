@@ -43,7 +43,7 @@ struct OverlayLine {
     var shape: Shape
     var color: Color
     var dashed = false
-    var width: CGFloat = 2
+    var width: CGFloat = 1.5
 
     /// Line along the spine (root up through the neck), drawn on the current
     /// pose. At P2 the clubface should be parallel to it (checked by eye: the
@@ -61,8 +61,8 @@ struct OverlayLine {
     static func armTriangle(_ pose: BodyPose?) -> OverlayLine? {
         guard let pose, let hands = pose.hands,
               let left = pose.point(.leftElbow), let right = pose.point(.rightElbow) else { return nil }
-        return OverlayLine(shape: .polygon([hands, left, right]), color: Color(red: 0.45, green: 0.8, blue: 1),
-                           width: 3)
+        return OverlayLine(shape: .polygon([hands, left, right]), color: .cyan,
+                           width: 2)
     }
 
     /// The lead arm at the top, extended past the shoulder, to compare with the
@@ -71,7 +71,7 @@ struct OverlayLine {
         guard let pose, let s = pose.point(handedness.leadShoulder),
               let w = pose.point(handedness.leadWrist) ?? pose.hands, w.y < s.y else { return nil }
         let end = CGPoint(x: s.x + (s.x - w.x) * 0.8, y: s.y + (s.y - w.y) * 0.8)
-        return OverlayLine(shape: .segment(from: w, to: end), color: .yellow, width: 3)
+        return OverlayLine(shape: .segment(from: w, to: end), color: .yellow, width: 2)
     }
 
     /// Live, the triangle shows only while the hands are up near the top
@@ -107,7 +107,7 @@ struct OverlayLine {
               e.y > w.y else { return nil }
         let a = CGPoint(x: w.x + (w.x - e.x) * 0.3, y: w.y + (w.y - e.y) * 0.3)
         let b = CGPoint(x: e.x + (e.x - w.x) * 0.3, y: e.y + (e.y - w.y) * 0.3)
-        return OverlayLine(shape: .segment(from: a, to: b), color: .pink, width: 3)
+        return OverlayLine(shape: .segment(from: a, to: b), color: .pink, width: 2)
     }
 
     /// The checkpoint lines for a golfer's address pose.
@@ -131,11 +131,11 @@ struct OverlayLine {
                 lines.append(OverlayLine(shape: .vertical(x: hipX, fromY: ankle.y), color: .orange, dashed: true))
             }
             if let headY = g.headY {
-                lines.append(OverlayLine(shape: .horizontal(y: headY), color: .white.opacity(0.7), dashed: true))
+                lines.append(OverlayLine(shape: .horizontal(y: headY), color: .white, dashed: true))
             }
         case .faceOn:
             if let head = address.point(.nose) ?? address.point(.neck) {
-                lines.append(OverlayLine(shape: .vertical(x: head.x, fromY: 1), color: .white.opacity(0.7), dashed: true))
+                lines.append(OverlayLine(shape: .vertical(x: head.x, fromY: 1), color: .white, dashed: true))
             }
             // Lead hip (前胯) at address: a short bar from above the hip to the
             // thigh. By impact the lead hip should have moved up to or past it.
@@ -143,7 +143,7 @@ struct OverlayLine {
                 let body = address.point(.neck).map { hip.y - $0.y } ?? 0.25
                 lines.append(OverlayLine(shape: .segment(from: CGPoint(x: hip.x, y: hip.y - 0.25 * body),
                                                          to: CGPoint(x: hip.x, y: hip.y + 0.6 * body)),
-                                         color: .blue, width: 7))
+                                         color: .blue, width: 5))
             } else if let hipX = g.hipX {
                 lines.append(OverlayLine(shape: .vertical(x: hipX, fromY: 1), color: .orange, dashed: true))
             }
@@ -187,8 +187,10 @@ struct SkeletonOverlay: View {
     /// A joint to mark with a dot (the lead hip, face-on).
     var marked: Joint?
 
-    /// How see-through the lines are.
-    static let lineOpacity = 0.55
+    /// How solid the lines are (Settings > Display), 0.15 to 1. Low by
+    /// default, so the golfer shows through.
+    @AppStorage("guideOpacity") private var opacity = SkeletonOverlay.defaultOpacity
+    static let defaultOpacity = 0.4
 
     var body: some View {
         Canvas { context, size in
@@ -217,22 +219,22 @@ struct SkeletonOverlay: View {
                     path.move(to: map(first))
                     for p in points.dropFirst() { path.addLine(to: map(p)) }
                     path.closeSubpath()
-                    context.fill(path, with: .color(line.color.opacity(0.15)))
+                    context.fill(path, with: .color(line.color.opacity(opacity * 0.2)))
                 }
-                let style = StrokeStyle(lineWidth: line.width, lineCap: line.width > 3 ? .butt : .round, lineJoin: .round,
-                                        dash: line.dashed ? [6, 5] : [])
-                context.stroke(path, with: .color(line.color.opacity(Self.lineOpacity)), style: style)
+                let style = StrokeStyle(lineWidth: line.width, lineCap: line.width > 4 ? .butt : .round, lineJoin: .round,
+                                        dash: line.dashed ? [5, 4] : [])
+                context.stroke(path, with: .color(line.color.opacity(opacity)), style: style)
             }
 
             if let ball {
                 let c = map(ball)
                 context.stroke(Path(ellipseIn: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16)),
-                               with: .color(.red.opacity(0.8)), lineWidth: 2)
+                               with: .color(.red.opacity(min(1, opacity + 0.3))), lineWidth: 1.5)
             }
 
             if handTrail.count > 1 {
-                context.stroke(smoothPath(handTrail.map(map)), with: .color(.white.opacity(Self.lineOpacity)),
-                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                context.stroke(smoothPath(handTrail.map(map)), with: .color(.white.opacity(opacity)),
+                               style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
 
             guard let pose else { return }
@@ -242,21 +244,21 @@ struct SkeletonOverlay: View {
                 bones.move(to: map(pa))
                 bones.addLine(to: map(pb))
             }
-            context.stroke(bones, with: .color(.green.opacity(Self.lineOpacity)),
-                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            context.stroke(bones, with: .color(.green.opacity(opacity * 0.9)),
+                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
             for (_, point) in pose.joints {
                 let c = map(point)
-                context.fill(Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5)),
-                             with: .color(.white.opacity(0.7)))
+                context.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)),
+                             with: .color(.white.opacity(min(1, opacity + 0.15))))
             }
 
             // Hands (the grip) and the marked joint: orange dots with a white rim.
             func marker(_ p: CGPoint) {
-                let c = map(p), r: CGFloat = 6
+                let c = map(p), r: CGFloat = 5
                 let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                context.fill(dot, with: .color(.orange.opacity(0.85)))
-                context.stroke(dot, with: .color(.white.opacity(0.9)), lineWidth: 1.5)
+                context.fill(dot, with: .color(.orange.opacity(min(1, opacity + 0.3))))
+                context.stroke(dot, with: .color(.white.opacity(min(1, opacity + 0.3))), lineWidth: 1)
             }
             if let marked, let p = pose.point(marked) { marker(p) }
             if let hands = pose.hands { marker(hands) }

@@ -106,7 +106,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ZStack {
-                Theme.deep.ignoresSafeArea()
+                Color.black.ignoresSafeArea()
                 // Dark: nothing is drawn, so the phone does less work.
                 if !dark {
                     CameraPreview(session: camera.session, isRunning: camera.status == .running, position: camera.position)
@@ -153,6 +153,7 @@ struct ContentView: View {
                 case .replay(let recording): ReplayView(recording: recording, handedness: handedness)
                 }
             }
+            .navigationTitle(L("Camera", "相机"))
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) {
                 SettingsView()
@@ -279,10 +280,10 @@ struct ContentView: View {
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(trainingMode.isDrill ? .black : .white)
+            .foregroundStyle(trainingMode.isDrill ? .yellow : .white)
             .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(trainingMode.isDrill ? Theme.accent : .black.opacity(0.55), in: Capsule())
+            .padding(.vertical, 8)
+            .glass(in: Capsule(), interactive: true)
         }
         .accessibilityLabel(L("Training mode", "训练模式"))
     }
@@ -292,20 +293,19 @@ struct ContentView: View {
             ? (camera.detectorPhase.label(language), camera.detectorPhase.color)
             : (!detecting ? L("Standby", "待机")
                 : camera.status == .idle ? L("Starting…", "启动中…") : L("Camera off", "相机未开启"),
-               .white.opacity(0.25))
-        return HStack(spacing: 8) {
-            if camera.isCoaching {
-                Circle().fill(.black.opacity(0.6)).frame(width: 8, height: 8)
-            }
-            Text(text).font(.headline)
+               .gray)
+        return HStack(spacing: 7) {
+            Circle().fill(color).frame(width: 8, height: 8)
+                .shadow(color: color.opacity(camera.isCoaching ? 0.8 : 0), radius: 4)
+            Text(text).font(.subheadline.weight(.semibold))
             if camera.isCoaching, liveAngle != .unknown {
-                Text("· " + liveAngle.name(language)).font(.subheadline)
+                Text(liveAngle.name(language)).font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .foregroundStyle(camera.isCoaching ? .black : .white)
-        .padding(.horizontal, 16)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(color, in: Capsule())
+        .glass(in: Capsule())
         .animation(.easeInOut(duration: 0.2), value: camera.detectorPhase)
     }
 
@@ -359,7 +359,9 @@ struct ContentView: View {
     private func banner(_ text: String, icon: String) -> some View {
         Label(text, systemImage: icon)
             .font(.footnote)
-            .card(padding: 10)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card(padding: 12)
             .padding(.horizontal)
     }
 
@@ -372,20 +374,21 @@ struct ContentView: View {
             Button { setDetecting(!detecting) } label: {
                 VStack(spacing: 6) {
                     ZStack {
-                        Circle().stroke(.white, lineWidth: 4).frame(width: 82, height: 82)
+                        Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
+                        RoundedRectangle(cornerRadius: detecting ? 8 : 33, style: .continuous)
+                            .fill(detecting ? Color.red : Theme.bright)
+                            .frame(width: detecting ? 32 : 66, height: detecting ? 32 : 66)
                         if !detecting {
-                            Circle().fill(Theme.bright).frame(width: 68, height: 68)
-                            Image(systemName: "play.fill").font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(Theme.deep)
-                        } else {
-                            Circle().fill(.black.opacity(0.35)).frame(width: 68, height: 68)
-                            Image(systemName: "stop.fill").font(.system(size: 28, weight: .bold))
+                            Image(systemName: "play.fill").font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle(.black.opacity(0.75))
+                                .transition(.opacity)
                         }
                     }
+                    .frame(width: 82, height: 82)
                     Text(!detecting ? L("Start", "开始") : L("Stop", "停止"))
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                 }
-                .animation(.easeInOut(duration: 0.2), value: detecting)
+                .animation(.spring(duration: 0.3), value: detecting)
             }
             .foregroundStyle(.white)
             .disabled(camera.status != .running)
@@ -398,11 +401,11 @@ struct ContentView: View {
                 .disabled(camera.lastRecording == nil)
                 .opacity(camera.lastRecording == nil ? 0.4 : 1)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 32)
         .padding(.top, 14)
         .padding(.bottom, 8)
         .background(
-            LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
         )
     }
@@ -411,10 +414,9 @@ struct ContentView: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 54, height: 54)
-                    .background(.black.opacity(0.55), in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.1)))
+                    .font(.system(size: 20, weight: .medium))
+                    .frame(width: 52, height: 52)
+                    .glass(in: Circle(), interactive: true)
                 Text(label).font(.caption2.weight(.medium))
             }
         }
@@ -513,12 +515,12 @@ struct LastSwingCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(Theme.color(severity))
-                .frame(width: 6)
+            Image(systemName: Theme.symbol(severity))
+                .font(.title2)
+                .foregroundStyle(Theme.color(severity))
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text(L("Last swing", "上一杆")).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                    Text(L("Last swing", "上一杆")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
                     if let a = analysis {
                         Chip(text: a.angle.name(language))
@@ -528,13 +530,14 @@ struct LastSwingCard: View {
                 }
                 ForEach(Array(phrases.enumerated()), id: \.offset) { _, phrase in
                     Text(phrase.text(language))
-                        .font(.title3.weight(.bold))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if canReplay {
-                    Label(L("Tap to replay", "点击回放"), systemImage: "play.circle")
-                        .font(.caption)
-                        .foregroundStyle(Theme.bright)
+                    Label(L("Tap to replay", "点击回放"), systemImage: "play.circle.fill")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.tint)
                 }
             }
         }

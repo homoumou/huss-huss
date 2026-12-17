@@ -38,15 +38,12 @@ struct RecordingsView: View {
         List(selection: $selection) {
             if !handSpeeds.entries.isEmpty, !selecting {
                 HandSpeedTrend(log: handSpeeds, language: language)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
             }
             ForEach(recordings) { recording in
                 NavigationLink(value: Route.replay(recording)) {
                     row(recording, summaries[recording.videoURL] ?? RecordingSummary())
                 }
                 .tag(recording.id)
-                .listRowBackground(Color.white.opacity(0.06))
                 // Swipe left to delete (a full swipe deletes at once, like Mail).
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) { delete([recording]) } label: {
@@ -77,12 +74,10 @@ struct RecordingsView: View {
             Text(L("The videos and their analysis are removed from this phone. This can't be undone.",
                    "视频和分析会从手机上删除，无法恢复。"))
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background.ignoresSafeArea())
         .overlay {
             if let progress = importer.progress {
                 VStack(spacing: 12) {
-                    ProgressView(value: progress).tint(Theme.bright)
+                    ProgressView(value: progress)
                     Text(L("Analysing video… \(Int(progress * 100))%", "正在分析视频… \(Int(progress * 100))%"))
                         .font(.footnote)
                 }
@@ -99,7 +94,6 @@ struct RecordingsView: View {
                         Text(L("Analyse a video", "分析视频"))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Theme.fairway)
                 }
             }
         }
@@ -122,8 +116,6 @@ struct RecordingsView: View {
         }
         .navigationBarBackButtonHidden(selecting)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(Theme.deep, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
@@ -165,7 +157,7 @@ struct RecordingsView: View {
         .font(.body.weight(.semibold))
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 
     private func delete(_ items: [Recording]) {
@@ -190,7 +182,7 @@ struct RecordingsView: View {
                     .foregroundStyle(.secondary)
                 headline(s)
                 HStack(spacing: 6) {
-                    if let mode = s.mode { Chip(text: mode.short(language), color: Theme.accent.opacity(0.35)) }
+                    if let mode = s.mode { Chip(text: mode.short(language), color: .yellow.opacity(0.3)) }
                     if let angle = s.angle { Chip(text: angle.name(language)) }
                     if let tempo = s.tempo, s.mode == nil { Chip(text: String(format: "%.1f:1", tempo)) }
                     if let speed = s.handSpeed { Chip(text: L("Hands ", "手速 ") + SpeedUnit.text(speed, language)) }
@@ -208,11 +200,11 @@ struct RecordingsView: View {
         } else if let fault = s.topFault {
             (text, color) = (Phrases.checkName(fault.check, s.handedness, language), Theme.color(fault.severity))
         } else {
-            (text, color) = (L("Good swing", "好球"), Theme.bright)
+            (text, color) = (L("Good swing", "好球"), .green)
         }
         return HStack(spacing: 6) {
             Circle().fill(color).frame(width: 8, height: 8)
-            Text(text).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(text).font(.body.weight(.semibold)).lineLimit(1)
         }
     }
 
@@ -242,7 +234,7 @@ struct VideoThumbnail: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Theme.green.opacity(0.5))
+            Rectangle().fill(Color(uiColor: .tertiarySystemFill))
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {

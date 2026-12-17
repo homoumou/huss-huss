@@ -27,8 +27,8 @@ struct MetricsHUD: View {
         }
         .font(.caption2.monospacedDigit())
         .foregroundStyle(.white)
-        .padding(8)
-        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .padding(10)
+        .glass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func row(_ label: String, _ value: Double?) -> Text {
