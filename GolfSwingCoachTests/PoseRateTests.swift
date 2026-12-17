@@ -37,7 +37,7 @@ final class PoseRateTests: XCTestCase {
         for view in [SyntheticSwing.View.downTheLine, .faceOn] {
             let run = throttledEvents(SyntheticSwing(view: view, fps: 120))
             let names = run.events.map(\.name).filter { !$0.hasPrefix("framing") }
-            XCTAssertEqual(names, ["addressReady", "swingStarted", "swingFinished"], "\(view)")
+            XCTAssertEqual(names, ["settling", "addressReady", "swingStarted", "swingFinished"], "\(view)")
             let (_, positions) = try XCTUnwrap(run.events.compactMap(\.finished).first)
             XCTAssertEqual(positions.marks.count, 10, "\(view)")
         }

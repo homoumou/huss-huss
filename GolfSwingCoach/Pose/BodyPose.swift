@@ -32,11 +32,16 @@ struct BodyPose: Codable, Equatable {
     var time: TimeInterval
     var joints: [Joint: CGPoint]
     var confidence: [Joint: Float]
+    /// One-handed drills: the hand on the club (the other is elsewhere, so the
+    /// grip is that wrist alone, not the midpoint of both).
+    var grip: GripHand? = nil
 
     func point(_ joint: Joint) -> CGPoint? { joints[joint] }
 
-    /// Midpoint of both hands, the best body-only proxy for club grip position.
+    /// Midpoint of both hands, the best body-only proxy for club grip position
+    /// (or the one hand on the club in a one-handed drill).
     var hands: CGPoint? {
+        if let grip { return joints[grip.wrist] }
         guard let l = joints[.leftWrist], let r = joints[.rightWrist] else {
             return joints[.leftWrist] ?? joints[.rightWrist]
         }

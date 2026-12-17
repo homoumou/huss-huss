@@ -34,11 +34,17 @@ final class CoachController: ObservableObject {
 
     /// `announce` only when the golfer turned the coach back on by hand; when it
     /// starts by itself with the camera it stays quiet until the first address.
-    func coachingStarted(announce: Bool) {
+    func coachingStarted(announce: Bool, mode: TrainingMode = .fullSwing) {
         planner = FeedbackPlanner()
         announcedAngle = nil
         lastActivity = Date()
-        if announce { voice.say([.coachOn]) }
+        if announce { voice.say([mode.isDrill ? .drillOn(mode) : .coachOn]) }
+    }
+
+    /// Switched to another drill while detecting: start the fault streaks over.
+    func trainingModeChanged(_ mode: TrainingMode, announce: Bool) {
+        planner = FeedbackPlanner()
+        if announce { voice.say([mode.isDrill ? .drillOn(mode) : .coachOn]) }
     }
 
     /// - Parameter idle: detection turned itself off after a while with no swing.

@@ -120,7 +120,8 @@ final class SwingRecorder {
         poses.append(pose)
     }
 
-    /// Finishes the file and saves the poses and analyses (times already in video time).
+    /// Finishes the file and saves the poses and any analyses (times already in
+    /// video time). Calls back on a background queue.
     func stop(analyses: [SwingAnalysis] = [], completion: @escaping (Recording?) -> Void) {
         guard let writer, let url else { return completion(nil) }
         let poses = self.poses

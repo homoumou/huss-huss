@@ -13,6 +13,11 @@ enum DetectorPhase: String {
 enum SwingEvent {
     /// Said after the issue has lasted a moment, and repeated now and then while it lasts.
     case framing(FramingIssue)
+    /// A looser still moment: a swing may follow without a clear pause at
+    /// address, so recording should start now.
+    case settling
+    /// That moment passed without a swing (and without a clear address).
+    case unsettled
     /// The golfer is still at address and fully in frame.
     case addressReady(CameraAngle)
     /// The hands left address: stop talking.
@@ -51,6 +56,8 @@ struct DetectorThresholds {
     var swingDropoutSeconds = 1.0
     /// Neck-to-ankle height in image heights below which the golfer is too far away.
     var minBodyHeight = 0.2
+    /// Address needs both hands together on the grip (off for one-handed drills).
+    var requireHandsTogether = true
 }
 
 /// Watches the live pose stream and finds address, swing start and finish.
@@ -120,6 +127,10 @@ struct SwingDetector {
     // MARK: Setting up and address
 
     private mutating func processSetup(_ pose: BodyPose?, time: TimeInterval, events: inout [SwingEvent]) {
+        if let candidate = loose, time - candidate.end > thresholds.looseValidSeconds {
+            loose = nil
+            events.append(.unsettled)
+        }
         guard let pose else {
             let since = noPoseSince ?? time
             noPoseSince = since
@@ -172,11 +183,12 @@ struct SwingDetector {
 
         // No clear pause: remember a looser still moment, and if the hands
         // then go above the shoulders, treat it as the start of a swing.
-        if let ref = stillAddress(at: time, strict: false) { loose = ref }
+        if let ref = stillAddress(at: time, strict: false) {
+            if loose == nil { events.append(.settling) }
+            loose = ref
+        }
         if let candidate = loose {
-            if time - candidate.end > thresholds.looseValidSeconds {
-                loose = nil
-            } else if let hands = SwingSignals.hands(pose, aspect: aspect), hands.y < candidate.shoulderY {
+            if let hands = SwingSignals.hands(pose, aspect: aspect), hands.y < topLine(candidate) {
                 loose = nil
                 beginSwing(from: candidate, events: &events)
             }
@@ -252,7 +264,7 @@ struct SwingDetector {
         }
 
         if !s.reachedTop {
-            if hands.y < ref.shoulderY {
+            if hands.y < topLine(ref) {
                 s.reachedTop = true
             } else {
                 // Back at address and still: a waggle or forward press.
@@ -338,6 +350,11 @@ struct SwingDetector {
         return points.count >= 3 && SwingSignals.spread(points) / bodyHeight < 0.03
     }
 
+    /// Hands above this height (image y) have reached the top of the swing.
+    private func topLine(_ ref: AddressRef) -> CGFloat {
+        ref.shoulderY + CGFloat(timing.topBelowShoulder * ref.bodyHeight)
+    }
+
     private mutating func resetToSetup() {
         phase = .settingUp
         address = nil
@@ -370,7 +387,7 @@ struct SwingDetector {
         // Address posture, not just standing: hands low and together on the
         // grip, and from behind, bent over toward the ball.
         guard Double(hands.y - shoulders.y) / height > 0.2 else { return nil }
-        if let l = SwingSignals.point(mean, .leftWrist, aspect: aspect),
+        if thresholds.requireHandsTogether, let l = SwingSignals.point(mean, .leftWrist, aspect: aspect),
            let r = SwingSignals.point(mean, .rightWrist, aspect: aspect),
            SwingSignals.distance(l, r) / height > 0.15 { return nil }
         if CameraAngleClassifier.classify(mean, aspect: aspect) == .downTheLine,

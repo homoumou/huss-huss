@@ -53,6 +53,11 @@ struct SwingTiming {
     var downswing: ClosedRange<Double> = 0.12...0.6
     /// Hands at impact must come back within this many body heights of address.
     var impactRadius = 0.15
+    /// The hands must rise to the address shoulder height, less this (body
+    /// heights), to count as a swing: 0 for full swings, more for the half-swing drill.
+    var topBelowShoulder = 0.0
+    /// Drill: P9 is where the hands topped out after impact (the "L" going through).
+    var throughIsTop = false
 }
 
 /// Finds P1–P10 in a captured swing.
@@ -120,18 +125,19 @@ struct SwingPositions {
         let takeawayTime = raw[start].time
 
         // Top: the highest hands, scanning until they come back near address.
+        let topLine = shoulderY + CGFloat(timing.topBelowShoulder * bodyHeight)
         var topIndex = firstAway
         var reachedTop = false
         var nearIndex: Int?
         for i in firstAway..<n {
             if smooth[i].y < smooth[topIndex].y { topIndex = i }
-            if smooth[i].y < shoulderY { reachedTop = true }
+            if smooth[i].y < topLine { reachedTop = true }
             if reachedTop, away(i) < timing.impactRadius {
                 nearIndex = i
                 break
             }
         }
-        guard reachedTop, let nearIndex, smooth[topIndex].y < shoulderY else { return nil }
+        guard reachedTop, let nearIndex, smooth[topIndex].y < topLine else { return nil }
 
         // Impact: closest approach to the address hands, refined between samples.
         var impactIndex = nearIndex
@@ -161,6 +167,14 @@ struct SwingPositions {
             let p9Start = times[.p8].flatMap { t in raw.firstIndex { $0.time >= t } } ?? impactIndex
             if p9Start < n - 1 {
                 times[.p9] = crossing(smooth, raw, level: shoulderY, upward: true, in: p9Start...(n - 1), first: true)
+            }
+            if timing.throughIsTop {
+                // The L going through: the highest hands in the second after impact.
+                let window = after.filter { raw[$0].time <= impactTime + 1.2 }
+                if let high = window.min(by: { smooth[$0].y < smooth[$1].y }), high > impactIndex,
+                   smooth[high].y < hipY {
+                    times[.p9] = raw[high].time
+                }
             }
             times[.p10] = finishTime(raw, from: times[.p9] ?? impactTime + 0.3, bodyHeight: bodyHeight)
         }

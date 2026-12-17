@@ -22,7 +22,7 @@ headphones after each swing, so you never have to look at the screen.
 2. Walk to the ball and set up. When you are still at address and fully in
    frame you hear a chime (the first time, it says which view it sees instead).
 3. Swing. About 1–2 s after the finish it says the top fault ("You stood up
-   through impact…"), or "Good swing". After three swings in a row with the
+   through impact…"), or a rising three-note chime and "Good swing". After three swings in a row with the
    same fault it adds a drill tip.
 4. If it can see you but not properly it tells you ("I can't see your feet…").
    An empty picture is not announced, since the coach is always on.
@@ -34,7 +34,7 @@ a video from Photos, so you can check old range videos too.
 
 Settings (sliders button, top right): **language English / 中文** (the whole
 screen and the voice), right/left-handed, camera angle (auto, down the line,
-face-on), front camera, 1 or 2 faults per swing, **focus** on one check (said
+face-on), front camera, 1, 2 or all faults per swing, **focus** on one check (said
 every swing, pass or fail), speak tempo, trail-elbow check, AirPods press to
 start / stop, save swings, and
 "show tracking details" (fps and joint angles over the picture). The button top
@@ -51,9 +51,13 @@ Down the line (from behind):
 |---|---|
 | Posture at impact | Spine tilt at P7 lost more than 8° from address (standing up) |
 | Posture after impact | Spine tilt lost more than 15° by P9 ("hold until 3 o'clock") |
-| Hands above head | Hands higher than the head at the top (P4) |
+| Club head at P2 | Shaft level going back: the club head is over the hands or a little outside them, not behind them (see below) |
+| Hands above head | Hands clearly over the head at the top (P4): more than 30 % of body height above the nose (40 % major). A good top can show the hands a little over the head on camera (the reference is about 23 %) |
 | Hip line | Pelvis moved toward the ball at P4 or P7 |
 | Hands over the trail ankle | At the top the hands sit on the vertical line up from the right ankle |
+| Lead arm parallel to the shaft line | At the top the left arm (shoulder to wrist) is parallel to the shaft at address (the green line). More than 10° steeper means the hands are too high, more than 10° flatter means too low and flat; 20° is major |
+| Club head no lower than the hands at the top | The shaft found at the top (P4): the club head must not drop below the hands. More than 3 % of body height below is minor, 10 % major. Up, level or dropping club lines are all searched; skipped when the shaft can't be seen (it is often hidden behind the head when it drops toward the target) |
+| Trail forearm vertical at the top | **Main focus, spoken first.** Right elbow to right wrist within 20° of vertical (35° major), leaning out toward the ball or back behind you. The reference top is about 13° |
 | Head height | Head dipped or rose at P4 or P7 |
 | Trail elbow down at the top | At P4 the right elbow is more than 4 % of body height above the left elbow (it flew up) |
 | Arm triangle at the top | At P4 the elbows are less than 20 % of body height apart (the triangle folded) |
@@ -115,7 +119,12 @@ Drawn live and in Replay. Down the line, from the reference images:
 - **Orange line** (Replay, at P3, P5, P9): the shaft that was found, extended
   past the hands to the ground, so you can see whether it points inside or
   outside the ball.
+- **Eye button** (top right, live and in Replay; also Settings › Display): turns every guide line, the hand trail and the ball ring off or on. The skeleton stays.
 - **Red vertical line** up from the right ankle: the hands belong on it at the top.
+- **Yellow line** (Replay, around the top): the left arm, extended past the
+  shoulder. It should run parallel to the green address shaft line.
+  **Pink line**: the right forearm, which should stand close to vertical.
+  **Orange line at P4**: the club from the hands to the club head.
 - **Orange dashed vertical**: the hip line. **White dashed**: head height at address.
 - **Cyan dashed line along the spine**: at P2 the clubface should be parallel
   to it. Compare by eye for now (see limits).
@@ -159,6 +168,83 @@ Both views:
   frame with plain image analysis was tried and was not reliable (in the
   blurred downswing it locks onto the arms and the background). It needs a
   trained club-head detector.
+
+## L-to-L drill (both hands, left hand only, right hand only)
+
+Pick the mode from the chip under the status pill on the camera screen (or in
+Settings → Training): **Full swing**, **L to L, both hands**, **L to L, left
+hand only** or **L to L, right hand only**. The coach says the mode when
+detection starts or when you switch.
+
+The drill, from a coach's lesson (霁麟 Eddie): a half swing from the L going
+back (lead arm level with the ground, club pointing up) to the L going through
+(trail arm level, club up). It builds the arm pattern:
+
+- The **shoulders (chest) turn** back and through and carry the hands
+  (肩带手). Swinging with only the arms and hands, or pulling and scooping
+  across, makes it stiff and hard to square the face.
+- The wrist sets up into each L; the forearm turns over **by itself** with the
+  club head's weight and momentum, never rolled on purpose.
+- The lower body stays quiet on a steady axis.
+- Learn it **one-handed first**: left hand alone (the one most people lack),
+  then right hand alone, then both.
+
+What the app checks in drill mode (the full-swing checks are off):
+
+| Check | How | Fault |
+|---|---|---|
+| L going back / through | The hand's height against the shoulder line at the top (P4) and at the highest point after impact (P9) | More than 0.06 H below the shoulders: short of the L (0.14 H: major). More than 0.12 H above: past the L, a full swing |
+| Shoulder turn back / through | How much the shoulder line narrows on camera (face-on) or widens (down the line), as degrees | Under 35° (under 20°: major) |
+| Quiet lower body | The pelvis's biggest move from address (sideways face-on) | Over 0.05 H (0.08 H: major) |
+| Head height | Same as for full swings | |
+| Club head at P2 | Same as for full swings (down the line only) | |
+
+Every fault is said after each rep (whatever "faults per swing" is set to),
+then "Everything else was good" when the other checks passed. When the turn
+is missing, the short L on that side is not said on top of it: turning is the
+fix. A clean rep gets the good-swing chime and "Good. L to L, with the
+shoulders turning the hands."
+
+In one-handed modes the app follows **only that wrist** (the other hand can be
+anywhere) and does not ask for the hands together at address. The swing
+detector accepts a half swing (hands within 0.15 H of shoulder height) and a
+slower downswing (up to 1.0 s) in all drill modes. Imported videos are analysed
+in the mode chosen in Settings.
+
+Measured on the coach's video (handheld and cut, so the numbers are rough):
+his reps put the hand at the shoulders (−0.01 to +0.07 H) with the pelvis
+within ±0.03 H; his arms-only demo kept the shoulder line at full width (no
+turn) and the hand stopped 0.10–0.13 H short. The limits start from that and
+need tuning on your own reps (`CheckThresholds`, `lShort…`, `lPast`, `turn…`,
+`base…`).
+
+Not checked: whether the club is really vertical at each L, the wrist set and
+the forearm rotation. The club isn't tracked, only the body.
+
+### Club head at P2
+
+At P2 (hands at hip height going back, shaft level with the ground) the club
+head should be **over the hands, or a little outside them**; it must not get
+behind them. From down the line a shaft parallel to the target line points
+almost straight at the camera, so it shows as a short stub hidden by the
+hands. So the check looks at the P2 frame for a shaft lying **sideways** from
+the hands:
+
+- Found going toward your back: the club head is behind the hands, a fault
+  (6 % of body height behind: minor; 25 %: major). The value is shown as
+  "behind the hands".
+- Found going toward the ball: outside the hands, fine.
+- Nothing sideways, while the shaft did show up at address or P3 in the same
+  setting: it pointed along the camera's view, so it was over the hands
+  (fine).
+- Otherwise (no frame, busy background, never found the shaft) the check is
+  skipped, not guessed.
+
+A line that carries on through the hands to the other side (range nets,
+markings, the horizon) is ignored, and so are lines within 8° of it. So a
+shaft lying right along such a line is skipped. Down the line only; it runs
+in full swings and in the L-to-L drill. Not yet tried on your own swings: the
+6 % / 25 % limits are starting points (`p2BehindMinor`, `p2BehindMajor`).
 
 ## Apple Watch hand speed
 
@@ -257,6 +343,7 @@ The app icon is drawn by `tools/make-icon.swift`:
 | `Camera/CameraManager.swift` | Capture session, front/back camera, frame rate, coach mode, auto-saving each swing |
 | `Pose/PoseEstimator.swift` | Vision body pose → `BodyPose`, locks onto the golfer |
 | `Pose/PoseGeometry.swift` | Aspect-correct angle math |
+| `Swing/TrainingMode.swift` | Full swing or the L-to-L drill (both hands, left, right): grip hand and detector limits |
 | `Swing/SwingDetector.swift` | Live state machine: framing, address, swing start, finish |
 | `Swing/PoseRate.swift` | How often body tracking runs (slower with nobody in the picture or in standby) |
 | `Swing/SwingPositions.swift` | Finds P1–P10 and tempo in a captured swing |

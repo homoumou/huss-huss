@@ -49,6 +49,15 @@ enum ShaftEstimator {
     static func estimate(in frame: LumaFrame, hands: CGPoint, bodyHeight: Double, position: PPosition,
                          towardBall: Double, limits: Limits = Limits()) -> ShaftReading? {
         guard let allowed = searchRange(position, towardBall: towardBall) else { return nil }
+        // At P2 the shaft is short on camera (it points along the target line,
+        // nearly at the lens), so look closer to the hands; and it lies sideways,
+        // like many background lines, so it must leave the hands on one side only.
+        // At the top (P4) the shaft is short on camera too (it points at the
+        // target, away from the lens) and may lie sideways if the club drops.
+        var limits = limits
+        let oneSided = position == .p2 || position == .p4
+        if position == .p2 { (limits.from, limits.to) = (0.07, 0.30) }
+        if position == .p4 { (limits.from, limits.to) = (0.07, 0.35) }
         let W = Double(frame.width), Hh = Double(frame.height)
         let h = bodyHeight * Hh
         guard h > 40 else { return nil }
@@ -57,7 +66,10 @@ enum ShaftEstimator {
         let r0 = limits.from * h, r1 = limits.to * h
         let maxOffset = limits.gripOffset * h
 
-        func score(_ angle: Double, _ offset: Double) -> Double {
+        func score(_ angle: Double, _ offset: Double) -> Double { measure(angle, offset).score }
+
+        /// Line strength, and the share of the search length where the line shows.
+        func measure(_ angle: Double, _ offset: Double) -> (score: Double, coverage: Double) {
             let dx = cos(angle), dy = sin(angle)
             let nx = -dy, ny = dx
             let ox = hx + nx * offset, oy = hy + ny * offset
@@ -77,10 +89,23 @@ enum ShaftEstimator {
                 r += 1
             }
             // A line that runs out of the picture early is not trusted.
-            guard n >= (r1 - r0) * 0.6 else { return 0 }
+            guard n >= (r1 - r0) * 0.6 else { return (0, 0) }
             // A real shaft runs along most of the search length; a background line
             // that only crosses it briefly covers little of it, so weigh by coverage.
-            return max(bright * seenBright, dark * seenDark) / (n * n)
+            return (max(bright * seenBright, dark * seenDark) / (n * n), max(seenBright, seenDark) / n)
+        }
+
+        /// A line through the hands that carries on past them (on the other
+        /// side, at about the same angle, as strong and as continuous) is a
+        /// background line, not a shaft that starts at the grip.
+        func runsThrough(_ angle: Double, _ offset: Double, _ s: Double) -> Bool {
+            for da in stride(from: -4.0, through: 4.0, by: 1.0) {
+                for doff in stride(from: -2 * side, through: 2 * side, by: side / 2) {
+                    let other = measure(angle + .pi + da * .pi / 180, -offset + doff)
+                    if other.score >= 0.5 * s, other.coverage >= 0.35 { return true }
+                }
+            }
+            return false
         }
 
         // Coarse search over angle and sideways offset, then refine.
@@ -94,6 +119,22 @@ enum ShaftEstimator {
                 if s > best.score { best = (offset, s) }
             }
             results.append((angle, best.offset, best.score))
+        }
+        if oneSided {
+            // Only clear, continuous lines count (a line crossing another one
+            // shows for a short stretch; a shaft runs all along from the hands).
+            let strong = Set(results.indices.filter {
+                results[$0].score >= limits.minScore && measure(results[$0].angle, results[$0].offset).coverage >= 0.35
+            })
+            // Background lines through the hands, and anything close to their
+            // angle (a line a few degrees off crosses them on one side only).
+            let through = strong.filter { runsThrough(results[$0].angle, results[$0].offset, results[$0].score) }
+                .map { results[$0].angle }
+            for i in results.indices where !strong.contains(i) || through.contains(where: {
+                abs(angularDistance(2 * results[i].angle, 2 * $0)) < 16 * .pi / 180
+            }) {
+                results[i].score = 0
+            }
         }
         guard let peak = results.max(by: { $0.score < $1.score }), peak.score > 0 else { return nil }
         var angle = peak.angle, offset = peak.offset, best = peak.score
@@ -151,7 +192,7 @@ enum ShaftEstimator {
     /// Looks for the shaft at address and at the positions the checks use.
     static func readings(_ a: SwingAnalysis, frames: FrameRing) -> [ShaftReading] {
         var result: [ShaftReading] = []
-        for p in [PPosition.p1, .p3, .p5, .p9, .p10] {
+        for p in [PPosition.p1, .p2, .p3, .p4, .p5, .p9, .p10] {
             guard let mark = a.mark(p), let hands = mark.pose.hands,
                   let frame = frames.frame(at: mark.time, tolerance: p == .p1 ? 0.6 : 0.03) else { continue }
             if let r = estimate(in: frame, hands: hands, bodyHeight: a.bodyHeight, position: p, towardBall: a.towardBall) {
@@ -159,6 +200,16 @@ enum ShaftEstimator {
             }
         }
         return result
+    }
+
+    /// At P2: the frame was there to search, no shaft lay sideways from the
+    /// hands, and the shaft was found at address or P3 (so it shows up against
+    /// this background). Then it pointed along the camera's view: club head over the hands.
+    static func clubOverHandsAtP2(_ a: SwingAnalysis, frames: FrameRing) -> Bool? {
+        guard a.angle == .downTheLine, let p2 = a.mark(.p2), frames.frame(at: p2.time, tolerance: 0.03) != nil,
+              a.shaft(.p2) == nil,
+              [PPosition.p1, .p3].contains(where: { (a.shaft($0)?.confidence ?? 0) >= 0.35 }) else { return nil }
+        return true
     }
 
     /// The club head at address, when it was found clearly enough to stand in for the ball.
@@ -170,13 +221,21 @@ enum ShaftEstimator {
     }
 
     /// Directions (from the grip toward the club head) the shaft can point, down the line.
-    /// Positions where the shaft lies flat across the picture (P2, P6, P8) or is a blur (P7) are not searched.
+    /// Positions where the shaft lies flat across the picture (P6, P8) or is a blur (P7) are not searched.
+    /// At P2 only a sideways shaft is looked for: one there means the club head is not over the hands.
     static func searchRange(_ position: PPosition, towardBall: Double) -> ((Double, Double) -> Bool)? {
         switch position {
         case .p1:
             // From the hands down toward the ball, 25–80° below horizontal.
             return { dx, dy in dy > 0.42 && dy < 0.985 && dx * towardBall > 0 }
-        case .p3, .p4, .p5, .p9, .p10:
+        case .p2:
+            // Out to either side of the hands, within about 35° of level.
+            return { _, dy in abs(dy) < 0.57 }
+        case .p4:
+            // Up, sideways, or dropping down to 30° below level (lower is where
+            // the forearms and lead arm run, not a club).
+            return { _, dy in dy < 0.5 }
+        case .p3, .p5, .p9, .p10:
             // Club head up, and not out over the ball.
             return { dx, dy in dy < -0.2 && dx * towardBall < 0.35 }
         default:

@@ -10,7 +10,8 @@ final class SwingDetectorTests: XCTestCase {
     func testCleanDownTheLineSwingIsDetectedOnce() throws {
         let events = run(SyntheticSwing())
         let names = events.map(\.name).filter { !$0.hasPrefix("framing") }
-        XCTAssertEqual(names, ["addressReady", "swingStarted", "swingFinished"])
+        // Recording starts at the first still moment (settling), before the full address.
+        XCTAssertEqual(names, ["settling", "addressReady", "swingStarted", "swingFinished"])
         if case .addressReady(let angle) = events.first(where: { $0.name == "addressReady" }) {
             XCTAssertEqual(angle, .downTheLine)
         }
@@ -62,6 +63,32 @@ final class SwingDetectorTests: XCTestCase {
         XCTAssertFalse(events.contains { $0.name == "addressReady" }, "\(events.map(\.name))")
         let (capture, _) = try XCTUnwrap(events.compactMap(\.finished).first, "\(events.map(\.name))")
         XCTAssertFalse(capture.hadAddress)
+        // No address beep, but recording still started before the takeaway.
+        let names = events.map(\.name)
+        let settling = try XCTUnwrap(names.firstIndex(of: "settling"), "\(names)")
+        let started = try XCTUnwrap(names.firstIndex(of: "swingStarted"))
+        XCTAssertLessThan(settling, started)
+        XCTAssertFalse(names.contains("unsettled"), "\(names)")
+    }
+
+    /// Recording that started at a loose still moment stops when the golfer
+    /// moves off without swinging.
+    func testStillMomentWithoutASwingIsUnsettled() {
+        let swing = SyntheticSwing()
+        var detector = SwingDetector(aspect: SyntheticSwing.aspect)
+        var names: [String] = []
+        for i in 0..<(4 * 60) {
+            let t = Double(i) / 60
+            var pose = swing.pose(at: 1.0, frame: i).withTime(t)
+            // Still for 0.26 s (long enough for the loose check, not for address),
+            // then the hands keep moving side to side.
+            if t > 0.26 {
+                let dx = CGFloat(0.08 * sin((t - 0.26) * 12)) / SyntheticSwing.aspect
+                for j in [Joint.leftWrist, .rightWrist] { pose.joints[j]?.x += dx }
+            }
+            names += detector.process(pose, time: t).map(\.name).filter { !$0.hasPrefix("framing") }
+        }
+        XCTAssertEqual(names, ["settling", "unsettled"])
     }
 
     func testMissingFeetAreReportedAndRepeated() {

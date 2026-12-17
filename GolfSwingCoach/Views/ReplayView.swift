@@ -274,7 +274,10 @@ struct ReplayView: View {
     let handedness: Handedness
     @AppStorage("coachLanguage") private var language: CoachLanguage = .en
     @State private var handSpeeds = HandSpeedLog.load()
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("showTracking") private var showTracking = false
+    @AppStorage("showGuides") private var showGuides = true
 
     init(recording: Recording, handedness: Handedness) {
         _model = StateObject(wrappedValue: ReplayModel(recording: recording))
@@ -284,13 +287,18 @@ struct ReplayView: View {
     private var L: Loc { Loc(lang: language) }
 
     private var lines: [OverlayLine] {
-        guard let a = model.analysis, let address = a.address else { return [] }
+        guard showGuides, let a = model.analysis, let address = a.address else { return [] }
         var lines = OverlayLine.reference(address: address, angle: a.angle, handedness: a.handedness,
                                           ball: a.effectiveBall)
         if a.angle == .downTheLine, let spine = OverlayLine.spine(model.currentPose) { lines.append(spine) }
-        if let p = model.currentPosition, let reading = a.shaft(p) { lines.append(.shaft(reading, analysis: a)) }
-        if let window = a.armTriangleWindow, window.contains(model.currentTime),
-           let triangle = OverlayLine.armTriangle(model.currentPose) { lines.append(triangle) }
+        if let p = model.currentPosition, let reading = a.shaft(p) {
+            lines.append(p == .p4 ? .clubAtTop(reading, analysis: a) : .shaft(reading, analysis: a))
+        }
+        if let window = a.armTriangleWindow, window.contains(model.currentTime) {
+            if let triangle = OverlayLine.armTriangle(model.currentPose) { lines.append(triangle) }
+            if let arm = OverlayLine.leadArm(model.currentPose, handedness: a.handedness) { lines.append(arm) }
+            if let forearm = OverlayLine.trailForearm(model.currentPose, handedness: a.handedness) { lines.append(forearm) }
+        }
         return lines
     }
 
@@ -340,6 +348,29 @@ struct ReplayView: View {
             if let a = model.analysis {
                 ToolbarItem(placement: .topBarTrailing) { Chip(text: a.angle.name(language)) }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showGuides.toggle() } label: {
+                    Label(showGuides ? L("Hide guide lines", "关掉指示线") : L("Show guide lines", "显示指示线"),
+                          systemImage: showGuides ? "eye" : "eye.slash")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .destructive) { confirmDelete = true } label: {
+                    Label(L("Delete", "删除"), systemImage: "trash")
+                }
+                .tint(Theme.major)
+            }
+        }
+        .confirmationDialog(L("Delete this swing?", "删除这一杆？"), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(L("Delete", "删除"), role: .destructive) {
+                model.player.pause()
+                model.recording.delete()
+                dismiss()
+            }
+            Button(L("Cancel", "取消"), role: .cancel) {}
+        } message: {
+            Text(L("The video and its analysis are removed from this phone. This can't be undone.",
+                   "视频和分析会从手机上删除，无法恢复。"))
         }
         .onDisappear { model.player.pause() }
         .preferredColorScheme(.dark)
@@ -349,7 +380,8 @@ struct ReplayView: View {
         ZStack(alignment: .topLeading) {
             PlayerLayerView(player: model.player)
             SkeletonOverlay(pose: model.currentPose, imageSize: model.imageSize, fit: .fit,
-                            handTrail: model.handTrail, lines: lines, ball: model.ball,
+                            handTrail: showGuides ? model.handTrail : [], lines: lines,
+                            ball: showGuides ? model.ball : nil,
                             marked: model.analysis?.angle == .faceOn ? model.analysis?.handedness.leadHip : nil)
             GeometryReader { geo in
                 Color.clear
@@ -360,31 +392,31 @@ struct ReplayView: View {
                         model.setBall(p)
                     }
             }
-            if model.currentPosition == .p4, let club = model.topClub {
-                HStack {
-                    Spacer()
-                    TopClubInset(club: club, handedness: model.analysis?.handedness ?? handedness, language: language)
-                }
-                .padding(8)
-                .allowsHitTesting(false)
-            }
-            if showTracking {
-                MetricsHUD(pose: model.currentPose, imageSize: model.imageSize, handedness: handedness,
-                           captureFPS: 0, poseFPS: 0, language: language)
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
         }
-        // The position name sits at the bottom, clear of the title bar.
+        // Readouts sit at the bottom of the video: on newer iOS the title bar
+        // floats over the top of it and would hide them.
         .overlay(alignment: .bottomLeading) {
-            if let p = model.currentPosition {
-                Text("\(p.label) · \(p.title(language))")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Theme.green.opacity(0.9), in: Capsule())
+            VStack(alignment: .leading, spacing: 8) {
+                if showTracking {
+                    MetricsHUD(pose: model.currentPose, imageSize: model.imageSize, handedness: handedness,
+                               captureFPS: 0, poseFPS: 0, language: language)
+                }
+                if let p = model.currentPosition {
+                    Text("\(p.label) · \(p.title(language))")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Theme.green.opacity(0.9), in: Capsule())
+                }
+            }
+            .padding(10)
+            .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if model.currentPosition == .p4, let club = model.topClub {
+                TopClubInset(club: club, handedness: model.analysis?.handedness ?? handedness, language: language)
                     .padding(10)
                     .allowsHitTesting(false)
             }
@@ -574,7 +606,9 @@ struct FindingsList: View {
                 .font(.headline)
                 .foregroundStyle(faults == 0 ? Theme.bright : .white)
             Spacer()
-            if let tempo = analysis.tempo {
+            if let mode = analysis.mode {
+                Chip(text: mode.short(language), color: Theme.accent.opacity(0.35))
+            } else if let tempo = analysis.tempo {
                 Chip(text: String(format: L("Tempo %.1f:1", "节奏 %.1f:1"), tempo))
             }
             if let handSpeed {

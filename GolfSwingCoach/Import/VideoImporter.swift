@@ -31,21 +31,23 @@ final class VideoImporter: ObservableObject {
     @Published private(set) var progress: Double?
     @Published var errorMessage: String?
 
-    func run(_ item: PhotosPickerItem, handedness: Handedness, angleSetting: CameraAngleSetting) async -> Recording? {
+    func run(_ item: PhotosPickerItem, handedness: Handedness, angleSetting: CameraAngleSetting,
+             mode: TrainingMode = .fullSwing) async -> Recording? {
         progress = 0
         defer { progress = nil }
         do {
             guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
                 throw ImportError.unreadable
             }
-            return try await importMovie(at: movie.url, handedness: handedness, angleSetting: angleSetting)
+            return try await importMovie(at: movie.url, handedness: handedness, angleSetting: angleSetting, mode: mode)
         } catch {
             errorMessage = error.localizedDescription
             return nil
         }
     }
 
-    func importMovie(at source: URL, handedness: Handedness, angleSetting: CameraAngleSetting) async throws -> Recording {
+    func importMovie(at source: URL, handedness: Handedness, angleSetting: CameraAngleSetting,
+                     mode: TrainingMode = .fullSwing) async throws -> Recording {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension.lowercased()
@@ -55,7 +57,8 @@ final class VideoImporter: ObservableObject {
         try FileManager.default.copyItem(at: source, to: destination)
         let recording = Recording(videoURL: destination)
 
-        let result = try await Self.analyze(url: destination, handedness: handedness, angleSetting: angleSetting) {
+        let result = try await Self.analyze(url: destination, handedness: handedness, angleSetting: angleSetting,
+                                            mode: mode) {
             value in Task { @MainActor in self.progress = value }
         }
         recording.save(poses: result.poses)
@@ -70,6 +73,7 @@ final class VideoImporter: ObservableObject {
 
     /// Reads every frame, runs pose estimation and the swing detector.
     nonisolated static func analyze(url: URL, handedness: Handedness, angleSetting: CameraAngleSetting,
+                                    mode: TrainingMode = .fullSwing,
                                     progress: @escaping @Sendable (Double) -> Void) async throws -> Result {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ImportError.noVideo }
@@ -90,7 +94,7 @@ final class VideoImporter: ObservableObject {
         guard reader.startReading() else { throw reader.error ?? ImportError.unreadable }
 
         let estimator = PoseEstimator()
-        var detector = SwingDetector(aspect: aspect)
+        var detector = SwingDetector(aspect: aspect, thresholds: mode.detectorThresholds, timing: mode.timing)
         var poses: [BodyPose] = []
         var analyses: [SwingAnalysis] = []
         var frames = FrameRing()
@@ -100,11 +104,13 @@ final class VideoImporter: ObservableObject {
             try Task.checkCancellation()
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
             let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-            let (pose, luma) = autoreleasepool {
+            let (found, luma) = autoreleasepool {
                 (estimator.estimate(pixelBuffer: pixels, orientation: orientation, time: time),
                  LumaFrame(pixelBuffer: pixels, orientation: orientation, time: time,
                            ballChannel: detector.phase != .swinging))
             }
+            var pose = found
+            pose?.grip = mode.grip
             if let pose { poses.append(pose) }
             if let luma {
                 frames.append(luma)
@@ -113,7 +119,7 @@ final class VideoImporter: ObservableObject {
             for event in detector.process(pose, time: time) {
                 if case let .swingFinished(capture, positions) = event {
                     analyses.append(SwingAnalyzer.analyze(capture, positions: positions, handedness: handedness,
-                                                          angleSetting: angleSetting, frames: frames,
+                                                          angleSetting: angleSetting, mode: mode, frames: frames,
                                                           previous: analyses.last))
                 }
             }

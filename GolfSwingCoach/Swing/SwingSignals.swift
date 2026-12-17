@@ -32,7 +32,8 @@ enum SwingSignals {
 
     /// Midpoint of the wrists: the body-only stand-in for the grip.
     static func hands(_ pose: BodyPose, aspect: CGFloat, minConfidence: Float = 0) -> CGPoint? {
-        midpoint(point(pose, .leftWrist, aspect: aspect, minConfidence: minConfidence),
+        if let grip = pose.grip { return point(pose, grip.wrist, aspect: aspect, minConfidence: minConfidence) }
+        return midpoint(point(pose, .leftWrist, aspect: aspect, minConfidence: minConfidence),
                  point(pose, .rightWrist, aspect: aspect, minConfidence: minConfidence))
     }
 
@@ -108,7 +109,7 @@ extension BodyPose {
             joints[joint] = CGPoint(x: s.x / CGFloat(s.n), y: s.y / CGFloat(s.n))
             confidence[joint] = s.c / Float(s.n)
         }
-        return joints.isEmpty ? nil : BodyPose(time: last.time, joints: joints, confidence: confidence)
+        return joints.isEmpty ? nil : BodyPose(time: last.time, joints: joints, confidence: confidence, grip: last.grip)
     }
 
     /// Linear blend between two poses at `time`. A joint seen in only one of
@@ -133,7 +134,7 @@ extension BodyPose {
                 break
             }
         }
-        return BodyPose(time: time, joints: joints, confidence: confidence)
+        return BodyPose(time: time, joints: joints, confidence: confidence, grip: a.grip ?? b.grip)
     }
 
     /// The pose at `time` from a time-sorted track: interpolated between the

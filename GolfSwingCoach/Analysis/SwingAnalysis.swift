@@ -13,6 +13,10 @@ enum FindingVariant: String, Codable {
     case swayedBack, lunged      // face-on head movement
     case outFromAnkle, behindAnkle  // hands at the top vs. the trail-ankle vertical
     case aboveLine, belowLine    // hands at P6 vs. the address shaft-plane line
+    case shortOfL, pastL         // L-to-L drill: the hand stopped short of the L, or swung past it
+    case behindHands, overHands, outsideHands  // club head at P2, down the line
+    case armSteep, armFlat       // lead arm at the top vs. the address shaft line
+    case leanOut, leanBack       // trail forearm at the top: hands toward the ball, or behind the elbow
 }
 
 enum ValueUnit {
@@ -22,11 +26,23 @@ enum ValueUnit {
 /// Every posture check. Order matters: earlier checks are spoken first when
 /// two faults are equally serious.
 enum CheckID: String, Codable, CaseIterable, Identifiable {
+    // L-to-L drill (only in that training mode).
+    case drillTurnBack
+    case drillLBack
+    case drillTurnThrough
+    case drillLThrough
+    case drillSteadyBase
+    // Both.
+    case clubheadP2
+    // Full swing. The trail forearm at the top comes first: it is the main focus.
+    case trailForearm
     case postureAtImpact
     case handsAboveHead
     case postureAfterImpact
     case hipLine
     case topOverAnkle
+    case leadArmPlane
+    case clubAboveHead
     case flyingElbow
     case armTriangle
     case shaftBackswing
@@ -49,18 +65,22 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     var angles: Set<CameraAngle> {
         switch self {
         case .postureAtImpact, .postureAfterImpact, .hipLine, .handsAboveHead, .trailElbow, .topOverAnkle,
-             .flyingElbow, .armTriangle, .shaftBackswing, .shaftDownswing, .handsOnPlane, .shaftFollowThrough:
+             .leadArmPlane, .clubAboveHead, .trailForearm, .flyingElbow, .armTriangle, .shaftBackswing, .shaftDownswing, .handsOnPlane, .shaftFollowThrough,
+             .clubheadP2:
             return [.downTheLine]
         case .hipSway, .headSway, .hangingBack, .leadArmBent:
             return [.faceOn]
-        case .headHeight, .tempo, .pattern:
+        case .headHeight, .tempo, .pattern, .drillTurnBack, .drillLBack, .drillTurnThrough, .drillLThrough,
+             .drillSteadyBase:
             return [.downTheLine, .faceOn]
         }
     }
 
     var unit: ValueUnit {
         switch self {
-        case .postureAtImpact, .postureAfterImpact, .leadArmBent: return .degrees
+        case .postureAtImpact, .postureAfterImpact, .leadArmBent, .drillTurnBack, .drillTurnThrough, .leadArmPlane,
+             .trailForearm:
+            return .degrees
         case .tempo: return .ratio
         default: return .bodyHeight
         }
@@ -76,9 +96,28 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     var enabledByDefault: Bool { self != .trailElbow }
 
     /// Not worth saying when this other fault is already being said.
-    var suppressedBy: CheckID? { self == .postureAfterImpact ? .postureAtImpact : nil }
+    var suppressedBy: CheckID? {
+        switch self {
+        case .postureAfterImpact: return .postureAtImpact
+        // Arms only: the turn is the fix, and the hand then reaches the L.
+        case .drillLBack: return .drillTurnBack
+        case .drillLThrough: return .drillTurnThrough
+        default: return nil
+        }
+    }
 
     static var defaultEnabled: Set<CheckID> { Set(allCases.filter(\.enabledByDefault)) }
+
+    /// Belongs to the L-to-L drill.
+    var isDrill: Bool {
+        [.drillTurnBack, .drillLBack, .drillTurnThrough, .drillLThrough, .drillSteadyBase].contains(self)
+    }
+
+    /// Run in this training mode (head height and the P2 club head run in both).
+    func applies(to mode: TrainingMode) -> Bool {
+        if self == .headHeight || self == .clubheadP2 { return true }
+        return mode.isDrill == isDrill
+    }
 }
 
 /// The result of one check on one swing.
@@ -117,6 +156,11 @@ struct SwingAnalysis: Codable, Equatable, Identifiable {
     var shafts: [ShaftReading]?
     /// How far the hands' path strayed from the previous swing's, in body heights.
     var patternDeviation: Double?
+    /// L-to-L drill, or nil for a full swing.
+    var mode: TrainingMode?
+    /// At P2 the frame was searched and no shaft lay sideways from the hands:
+    /// it pointed along the camera's view, so the club head was over the hands.
+    var clubOverHandsAtP2: Bool?
     /// Wall-clock time of impact (P7), live swings only: matches the swing with
     /// the hand speed the Apple Watch measured.
     var impactDate: Date?

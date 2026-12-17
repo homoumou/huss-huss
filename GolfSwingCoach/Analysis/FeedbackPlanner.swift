@@ -1,7 +1,8 @@
 import Foundation
 
 struct FeedbackSettings: Equatable {
-    /// How many faults to say after each swing (1 or 2).
+    /// How many faults to say after each swing (1, 2, or `Int.max` for all).
+    /// The L-to-L drill always says all of them.
     var maxFaults = 1
     /// Say only this check every swing, pass or fail (feedback training).
     var focus: CheckID?
@@ -22,7 +23,7 @@ struct FeedbackPlanner {
         var phrases: [Phrase] = []
         var topFault: CheckID?
 
-        if let focus = settings.focus {
+        if let focus = settings.focus, focus.applies(to: analysis.mode ?? .fullSwing) {
             if let finding = analysis.findings.first(where: { $0.check == focus }) {
                 if finding.isFault {
                     phrases.append(.fault(finding, h))
@@ -34,13 +35,17 @@ struct FeedbackPlanner {
                 phrases.append(.checkSkipped(focus, h))
             }
         } else {
+            let drill = analysis.mode?.isDrill == true
             let faults = Self.rankedFaults(analysis, enabled: settings.enabledChecks)
-            let said = faults.prefix(max(1, settings.maxFaults))
+            let said = faults.prefix(drill ? faults.count : max(1, settings.maxFaults))
             if said.isEmpty {
-                phrases.append(.goodSwing)
+                phrases.append(drill ? .drillGood : .goodSwing)
             } else {
                 phrases += said.map { Phrase.fault($0, h) }
                 topFault = said.first?.check
+                // So it's clear the rest was checked, not skipped.
+                let passed = analysis.findings.filter { !$0.isFault && settings.enabledChecks.contains($0.check) }
+                if drill, said.count == faults.count, passed.count >= 2 { phrases.append(.restGood) }
             }
         }
 

@@ -30,6 +30,7 @@ final class VoiceCoach: NSObject, ObservableObject {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var beepPlayer: AVAudioPlayer?
+    private var chimePlayer: AVAudioPlayer?
     private var sessionActive = false
     private var deactivateWork: DispatchWorkItem?
     private var voices: [CoachLanguage: AVSpeechSynthesisVoice] = [:]
@@ -40,17 +41,28 @@ final class VoiceCoach: NSObject, ObservableObject {
         beepPlayer = try? AVAudioPlayer(data: Self.beepWAV())
         beepPlayer?.delegate = self
         beepPlayer?.prepareToPlay()
+        chimePlayer = try? AVAudioPlayer(data: Self.chimeWAV())
+        chimePlayer?.delegate = self
+        chimePlayer?.prepareToPlay()
     }
 
     func say(_ phrases: [Phrase]) {
-        for phrase in phrases { speak(phrase.text(language)) }
+        // A good swing gets a bright chime first, then the words.
+        var delay = 0.0
+        if let first = phrases.first, first.isPraise, let chime = chimePlayer {
+            beginOutput()
+            chime.currentTime = 0
+            if chime.play() { delay = chime.duration + 0.05 }
+        }
+        for (i, phrase) in phrases.enumerated() { speak(phrase.text(language), after: i == 0 ? delay : 0) }
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, after delay: TimeInterval = 0) {
         beginOutput()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice(for: language)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.preUtteranceDelay = delay
         utterance.postUtteranceDelay = 0.15
         synthesizer.speak(utterance)
     }
@@ -67,6 +79,7 @@ final class VoiceCoach: NSObject, ObservableObject {
     func interrupt() {
         synthesizer.stopSpeaking(at: .word)
         beepPlayer?.stop()
+        chimePlayer?.stop()
         scheduleDeactivate()
     }
 
@@ -90,7 +103,7 @@ final class VoiceCoach: NSObject, ObservableObject {
         deactivateWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.sessionActive, !self.remoteControl, !self.synthesizer.isSpeaking,
-                  !(self.beepPlayer?.isPlaying ?? false) else { return }
+                  !(self.beepPlayer?.isPlaying ?? false), !(self.chimePlayer?.isPlaying ?? false) else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             self.sessionActive = false
         }
@@ -235,7 +248,16 @@ final class VoiceCoach: NSObject, ObservableObject {
 
     /// A 0.15 s two-note chime as an in-memory WAV file.
     nonisolated static func beepWAV(sampleRate: Int = 44_100) -> Data {
-        let notes: [(frequency: Double, seconds: Double)] = [(880, 0.07), (1318.5, 0.09)]
+        wav([(880, 0.07), (1318.5, 0.09)], sampleRate: sampleRate)
+    }
+
+    /// "Good swing": a rising three-note arpeggio (C, E, G), longer and
+    /// brighter than the address beep, so it can't be mistaken for it.
+    nonisolated static func chimeWAV(sampleRate: Int = 44_100) -> Data {
+        wav([(1046.5, 0.09), (1318.5, 0.09), (1568, 0.22)], sampleRate: sampleRate)
+    }
+
+    nonisolated static func wav(_ notes: [(frequency: Double, seconds: Double)], sampleRate: Int) -> Data {
         var pcm = Data()
         for note in notes {
             let n = Int(note.seconds * Double(sampleRate))

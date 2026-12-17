@@ -65,6 +65,15 @@ struct OverlayLine {
                            width: 3)
     }
 
+    /// The lead arm at the top, extended past the shoulder, to compare with the
+    /// green address shaft line: they should be parallel.
+    static func leadArm(_ pose: BodyPose?, handedness: Handedness) -> OverlayLine? {
+        guard let pose, let s = pose.point(handedness.leadShoulder),
+              let w = pose.point(handedness.leadWrist) ?? pose.hands, w.y < s.y else { return nil }
+        let end = CGPoint(x: s.x + (s.x - w.x) * 0.8, y: s.y + (s.y - w.y) * 0.8)
+        return OverlayLine(shape: .segment(from: w, to: end), color: .yellow, width: 3)
+    }
+
     /// Live, the triangle shows only while the hands are up near the top
     /// (above the neck), so it does not clutter address and impact.
     static func liveArmTriangle(_ pose: BodyPose?) -> OverlayLine? {
@@ -82,6 +91,23 @@ struct OverlayLine {
             ?? CGPoint(x: reading.grip.x - reading.direction.x * 0.7 * h / aspect,
                        y: reading.grip.y - reading.direction.y * 0.7 * h)
         return OverlayLine(shape: .segment(from: head, to: ground), color: .orange)
+    }
+
+    /// The club at the top: from the hands up to the club head only.
+    static func clubAtTop(_ reading: ShaftReading, analysis a: SwingAnalysis) -> OverlayLine {
+        let aspect = CGFloat(a.aspect), h = CGFloat(a.bodyHeight)
+        let head = reading.head ?? CGPoint(x: reading.grip.x + reading.direction.x * 0.3 * h / aspect,
+                                           y: reading.grip.y + reading.direction.y * 0.3 * h)
+        return OverlayLine(shape: .segment(from: reading.grip, to: head), color: .orange)
+    }
+
+    /// The trail forearm at the top, extended up and down, to compare with vertical.
+    static func trailForearm(_ pose: BodyPose?, handedness: Handedness) -> OverlayLine? {
+        guard let pose, let e = pose.point(handedness.trailElbow), let w = pose.point(handedness.trailWrist),
+              e.y > w.y else { return nil }
+        let a = CGPoint(x: w.x + (w.x - e.x) * 0.3, y: w.y + (w.y - e.y) * 0.3)
+        let b = CGPoint(x: e.x + (e.x - w.x) * 0.3, y: e.y + (e.y - w.y) * 0.3)
+        return OverlayLine(shape: .segment(from: a, to: b), color: .pink, width: 3)
     }
 
     /// The checkpoint lines for a golfer's address pose.

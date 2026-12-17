@@ -17,6 +17,12 @@ enum Phrase: Equatable {
     case framing(FramingIssue)
     case angle(CameraAngle)
     case goodSwing
+    /// Detection started in a drill mode.
+    case drillOn(TrainingMode)
+    /// A drill rep with nothing to fix.
+    case drillGood
+    /// Said after the faults: the other checks on this swing passed.
+    case restGood
     case fault(Finding, Handedness)
     case checkPassed(CheckID, Handedness)
     case checkSkipped(CheckID, Handedness)
@@ -25,6 +31,14 @@ enum Phrase: Equatable {
     /// Hand speed from the Apple Watch (m/s), and how it compares with the
     /// recent average (m/s, nil when there is no average yet or it is the same).
     case handSpeed(Double, change: Double?)
+
+    /// Praise for the swing: gets the good-swing chime.
+    var isPraise: Bool {
+        switch self {
+        case .goodSwing, .drillGood, .checkPassed: return true
+        default: return false
+        }
+    }
 
     func text(_ lang: CoachLanguage) -> String {
         let zh = lang == .zh
@@ -48,6 +62,12 @@ enum Phrase: Equatable {
             }
         case .goodSwing:
             return zh ? "这杆不错。" : "Good swing."
+        case .drillOn(let mode):
+            return zh ? "\(mode.name(lang))训练，准备好就站位。" : "\(mode.name(lang)) drill. Set up when you're ready."
+        case .drillGood:
+            return zh ? "很好，两边都到L，肩膀带着手转。" : "Good. L to L, with the shoulders turning the hands."
+        case .restGood:
+            return zh ? "其他都到位。" : "Everything else was good."
         case .fault(let finding, let h):
             return Phrases.fault(finding, h, lang)
         case .checkPassed(let check, let h):
@@ -80,11 +100,20 @@ enum Phrases {
     static func checkName(_ check: CheckID, _ h: Handedness, _ lang: CoachLanguage) -> String {
         let zh = lang == .zh
         switch check {
+        case .drillTurnBack: return zh ? "上杆转肩" : "Shoulder turn going back"
+        case .drillLBack: return zh ? "上杆到L" : "L going back"
+        case .drillTurnThrough: return zh ? "送杆转肩" : "Shoulder turn going through"
+        case .drillLThrough: return zh ? "送杆到L" : "L going through"
+        case .drillSteadyBase: return zh ? "下盘稳定" : "Quiet lower body"
+        case .clubheadP2: return zh ? "P2 杆头位置" : "Club head at P2"
         case .postureAtImpact: return zh ? "击球时前倾" : "Posture at impact"
         case .postureAfterImpact: return zh ? "送杆前倾保持" : "Posture after impact"
         case .handsAboveHead: return zh ? "顶点手的高度" : "Hand height at the top"
         case .hipLine: return zh ? "臀线" : "Hip line"
         case .topOverAnkle: return zh ? "顶点手对齐\(trail(h, lang))脚踝" : "Hands over \(trail(h, lang)) ankle at the top"
+        case .leadArmPlane: return zh ? "顶点\(lead(h, lang))臂平行杆身线" : "\(lead(h, lang).capitalized) arm parallel to the shaft line"
+        case .clubAboveHead: return zh ? "顶点杆头不低于手" : "Club head no lower than the hands at the top"
+        case .trailForearm: return zh ? "顶点\(trail(h, lang))前臂垂直" : "\(trail(h, lang).capitalized) forearm vertical at the top"
         case .hipSway: return zh ? "臀部晃动" : "Hip sway"
         case .hangingBack: return zh ? "重心转移" : "Weight shift"
         case .headSway: return zh ? "头的左右移动" : "Head movement"
@@ -106,14 +135,36 @@ enum Phrases {
         let zh = lang == .zh
         let t = trail(h, lang), l = lead(h, lang)
         switch f.check {
+        case .drillTurnBack:
+            return zh ? "上杆只动了手，肩膀没转。用胸椎转过去，肩膀带着手到L。"
+                : "Only your arms went back. Turn your chest so the shoulders carry the hands to the L."
+        case .drillTurnThrough:
+            return zh ? "送杆肩膀没转过去，手在捞。胸椎转回来，肩膀带着手送出去。"
+                : "Your shoulders stopped going through and the hands flipped. Turn your chest through and let it carry the hands."
+        case .drillLBack, .drillLThrough:
+            let back = f.check == .drillLBack
+            if f.variant == .pastL {
+                return zh ? (back ? "上杆过了L，变成大挥杆了，停在L就好。" : "送杆过了L，停在L就好。")
+                    : (back ? "You went past the L into a full backswing. Stop at the L." : "You went past the L. Stop at the L.")
+            }
+            return zh ? (back ? "上杆没到L，手腕立起来，手臂抬到和地面平行。"
+                         : "送杆没到L，顺着杆头的惯性送到另一边，手腕立起来。")
+                : (back ? "Short of the L going back. Set the wrist up and get the arm level with the ground."
+                   : "Short of the L going through. Let the club head's weight carry you to the other L.")
+        case .clubheadP2:
+            return zh ? "P2 杆头跑到手后面了。杆身和地面平行时，杆头要和手重叠，或者稍微在手前面。"
+                : "At P2 the club head got behind your hands. With the shaft level, keep it over your hands or just outside them."
+        case .drillSteadyBase:
+            return zh ? "下盘动太多，保持轴心稳定，只靠转肩。"
+                : "Too much lower body. Keep a steady axis and let the shoulders do the turning."
         case .postureAtImpact:
             return zh ? "击球时站起来了，胸口保持朝下。" : "You stood up through impact. Keep your chest down."
         case .postureAfterImpact:
             return zh ? "击球后太早站起来，前倾保持到三点以后。"
                 : "You stood up too soon after impact. Hold your posture until your arms are up."
         case .handsAboveHead:
-            return zh ? "顶点手举过头了，停在\(t)肩上方就够。"
-                : "Hands went above your head at the top. Stop over your \(t) shoulder."
+            return zh ? "顶点手举得太高，明显超过头了，停在\(t)肩上方就够。"
+                : "Hands went well above your head at the top. Stop over your \(t) shoulder."
         case .hipLine:
             return zh ? "屁股离开臀线，往球的方向顶了，贴着臀线转。"
                 : "Your hips moved toward the ball. Keep your butt on the line."
@@ -124,6 +175,23 @@ enum Phrases {
             }
             return zh ? "顶点手超出\(t)脚踝线，太往外了。"
                 : "At the top your hands were out past your \(t) ankle. Keep them over it."
+        case .leadArmPlane:
+            if f.variant == .armFlat {
+                return zh ? "顶点\(l)臂比起始杆身线平，手太低、上杆太平了。\(l)臂要和准备时的杆身平行。"
+                    : "At the top your \(l) arm was flatter than the address shaft line: hands too low, too flat. Match the arm to the shaft line."
+            }
+            return zh ? "顶点\(l)臂比起始杆身线陡，手举太高了。\(l)臂要和准备时的杆身平行。"
+                : "At the top your \(l) arm was steeper than the address shaft line: hands too high. Match the arm to the shaft line."
+        case .clubAboveHead:
+            return zh ? "顶点杆头掉到手下面了。上杆到顶点，杆头要留在手的上方，不能低过手。"
+                : "At the top the club head dropped below your hands. Keep it up, never lower than the hands."
+        case .trailForearm:
+            if f.variant == .leanBack {
+                return zh ? "顶点\(t)前臂往身后倒了。\(t)前臂要接近垂直地面，手在\(t)肘正上方。"
+                    : "At the top your \(t) forearm leaned back behind you. Keep it close to vertical, hands straight above the elbow."
+            }
+            return zh ? "顶点\(t)前臂往球的方向倒了，手跑到肘外面。\(t)前臂要接近垂直地面。"
+                : "At the top your \(t) forearm leaned out toward the ball. Keep it close to vertical, hands straight above the elbow."
         case .hipSway:
             return zh ? "屁股往\(t)晃了，要转不要平移。" : "Your hips slid to the \(t). Turn, don't sway."
         case .hangingBack:
@@ -177,6 +245,18 @@ enum Phrases {
         let zh = lang == .zh
         let t = trail(h, lang), l = lead(h, lang)
         switch check {
+        case .drillTurnBack, .drillTurnThrough:
+            return zh ? "练习：放慢，先转肩，感觉是肩带手，手腕在这个过程里自然立起来、翻过去。"
+                : "Drill: go slowly and turn the shoulders first. Feel the shoulders carry the hands while the wrist sets and turns over on its own."
+        case .drillLBack, .drillLThrough:
+            return zh ? "练习：在两边的L各停一下，看手臂和杆是不是成直角，前臂顺着杆头重量自然翻转，不要主动翻。"
+                : "Drill: pause at each L and check the arm and club make a right angle. Let the forearm turn over with the club head's weight, don't roll it."
+        case .clubheadP2:
+            return zh ? "练习：慢慢上杆，杆身和地面平行时停住，从身后看杆头要挡住手，或者稍微在手外侧，不要往身后拉。"
+                : "Drill: take it back slowly and stop with the shaft level. From behind, the club head should hide your hands or sit just outside them, not pulled behind you."
+        case .drillSteadyBase:
+            return zh ? "练习：双脚站稳，下半身几乎不动，只用稳定的轴心转肩去打球。"
+                : "Drill: plant your feet, keep the lower body almost still, and swing with just a steady axis and the shoulder turn."
         case .postureAtImpact:
             return zh ? "练习：击球时感觉胸口一直对着球。" : "Drill: feel your chest stay over the ball through impact."
         case .postureAfterImpact:
@@ -190,6 +270,15 @@ enum Phrases {
         case .topOverAnkle:
             return zh ? "练习：对着镜子停在顶点，看手是不是在\(t)脚踝正上方。"
                 : "Drill: pause at the top and check your hands are straight above your \(t) ankle."
+        case .leadArmPlane:
+            return zh ? "练习：准备时记住杆身的角度，慢慢上杆停在顶点，从身后看\(l)臂和那条线平行。"
+                : "Drill: note the shaft angle at address, swing slowly to the top and stop; from behind, your \(l) arm should match that line."
+        case .clubAboveHead:
+            return zh ? "练习：上杆到顶点停两秒，感觉杆头指向天空、在手的上方，不要让杆的重量把它带下去。"
+                : "Drill: swing to the top and hold for two seconds. Feel the club head pointing at the sky above your hands, not sagging with its weight."
+        case .trailForearm:
+            return zh ? "练习：像托盘子一样，顶点时\(t)手掌朝天、\(t)前臂竖直，手在\(t)肘正上方。"
+                : "Drill: like carrying a tray, at the top your \(t) palm faces the sky and the forearm stands straight up, hands over the elbow."
         case .hipSway:
             return zh ? "练习：\(t)髋旁边放个球包，转身不要碰到。"
                 : "Drill: put a bag against your \(t) hip and turn without bumping it."
@@ -253,6 +342,33 @@ enum Phrases {
 
     /// The measurement for the screen, e.g. "12°", "6% of height", "2.8 : 1".
     static func value(_ f: Finding, _ lang: CoachLanguage) -> String {
+        if f.check == .clubheadP2 {
+            let pct = String(format: "%.0f%%", abs(f.value) * 100)
+            if f.variant == .overHands { return lang == .zh ? "和手重叠" : "over the hands" }
+            if lang == .zh { return f.value >= 0 ? "手前 \(pct)" : "手后 \(pct)" }
+            return f.value >= 0 ? "\(pct) outside the hands" : "\(pct) behind the hands"
+        }
+        if f.check == .clubAboveHead {
+            let pct = String(format: "%.0f%%", abs(f.value) * 100)
+            if lang == .zh { return f.value >= 0 ? "手上方 \(pct)" : "手下方 \(pct)" }
+            return f.value >= 0 ? "\(pct) above the hands" : "\(pct) below the hands"
+        }
+        if f.check == .trailForearm {
+            let deg = String(format: "%.0f°", abs(f.value))
+            if lang == .zh { return f.value >= 0 ? "往外倒 \(deg)" : "往后倒 \(deg)" }
+            return f.value >= 0 ? "\(deg) out" : "\(deg) back"
+        }
+        if f.check == .leadArmPlane {
+            let deg = String(format: "%.0f°", abs(f.value))
+            if lang == .zh { return f.value >= 0 ? "陡 \(deg)" : "平 \(deg)" }
+            return f.value >= 0 ? "\(deg) steeper" : "\(deg) flatter"
+        }
+        if f.check == .drillLBack || f.check == .drillLThrough {
+            // Hand above or below the shoulder line.
+            let pct = String(format: "%.0f%%", abs(f.value) * 100)
+            if lang == .zh { return f.value >= 0 ? "肩上 \(pct)" : "肩下 \(pct)" }
+            return f.value >= 0 ? "\(pct) above shoulders" : "\(pct) below shoulders"
+        }
         switch f.check.unit {
         case .degrees: return String(format: "%.0f°", f.value)
         case .ratio: return String(format: "%.1f : 1", f.value)

@@ -97,7 +97,7 @@ struct SyntheticSwing {
         switch view {
         case .downTheLine:
             var topPoint = CGPoint(x: 0.25, y: 0.345)
-            if faults.contains(.handsHigh) { topPoint.y = 0.26 }
+            if faults.contains(.handsHigh) { topPoint.y = 0.10 }   // well over the head
             if faults.contains(.handsOut) { topPoint.x = 0.33 }
             return [(0, addressHands), (0.3, CGPoint(x: 0.33, y: 0.55)), (0.6, CGPoint(x: 0.26, y: 0.44)), (1, topPoint)]
         case .faceOn:
@@ -254,6 +254,8 @@ struct SyntheticSwing {
             if view == .downTheLine, scenario == .fullSwing {
                 let w = ramp(t, takeaway, top) - ramp(t, top, impact)
                 let spread: CGFloat = faults.contains(.narrowTriangle) ? 0.02 : 0.07
+                // Trail forearm close to vertical at the top (elbow under the hands).
+                e.x += 0.016 * w
                 if elbow == .leftElbow {
                     e.x += spread * w
                 } else {
@@ -292,6 +294,8 @@ extension SwingEvent {
     var name: String {
         switch self {
         case .framing(let issue): return "framing(\(issue.rawValue))"
+        case .settling: return "settling"
+        case .unsettled: return "unsettled"
         case .addressReady: return "addressReady"
         case .swingStarted: return "swingStarted"
         case .swingCancelled: return "swingCancelled"

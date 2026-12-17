@@ -10,6 +10,7 @@ struct CoachConfig: Equatable {
     var saveSwings = true
     /// Tapped ball position (normalized), for the address shaft-plane line.
     var ball: CGPoint?
+    var mode: TrainingMode = .fullSwing
 }
 
 /// Owns the capture session, feeds frames to pose estimation, the swing
@@ -266,7 +267,7 @@ final class CameraManager: NSObject, ObservableObject {
         isCoaching = true
         videoQueue.async {
             self.coachConfig = config
-            self.detector = SwingDetector(aspect: self.frameAspect)
+            self.detector = Self.detector(aspect: self.frameAspect, mode: config.mode)
             self.coaching = true
         }
     }
@@ -292,7 +293,20 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func updateCoachConfig(_ config: CoachConfig) {
-        videoQueue.async { self.coachConfig = config }
+        videoQueue.async {
+            let modeChanged = config.mode != self.coachConfig.mode
+            self.coachConfig = config
+            // Another drill: start over with its own swing limits.
+            if modeChanged, self.coaching {
+                self.detector = Self.detector(aspect: self.frameAspect, mode: config.mode)
+                self.previousAnalysis = nil
+                if self.pendingSave == nil, self.recorder.isRecording { self.recorder.cancel() }
+            }
+        }
+    }
+
+    private static func detector(aspect: CGFloat, mode: TrainingMode) -> SwingDetector {
+        SwingDetector(aspect: aspect, thresholds: mode.detectorThresholds, timing: mode.timing)
     }
 
     /// Most recent poses, oldest first. Calls back on the main thread.
@@ -321,14 +335,15 @@ final class CameraManager: NSObject, ObservableObject {
         switch event {
         case .framing(let issue):
             send(.framing(issue))
+        case .settling:
+            // Recording starts here too, not only at a clear address: a swing
+            // without a pause (often from behind, where the stricter address
+            // check fails more) would otherwise be analysed but not saved.
+            startRecordingIfNeeded()
+        case .unsettled:
+            if pendingSave == nil, recorder.isRecording { recorder.cancel() }
         case .addressReady(let classified):
-            if coachConfig.saveSwings {
-                if let pending = pendingSave {
-                    pending.perform()
-                    pending.cancel()
-                }
-                if !recorder.isRecording { try? recorder.start() }
-            }
+            startRecordingIfNeeded()
             let angle = coachConfig.angleSetting.fixedAngle ?? classified
             send(.addressReady(angle))
             if angle == .downTheLine, let frame = frames.frames.last, let pose = history.poses.last {
@@ -345,44 +360,72 @@ final class CameraManager: NSObject, ObservableObject {
         case .abandoned:
             if pendingSave == nil, recorder.isRecording { recorder.cancel() }
         case .swingFinished(let capture, let positions):
+            // Close the clip now, not when the analysis is done: from behind the
+            // analysis takes longer, and by then the next address may have
+            // started recording into the same clip.
+            let clip = finishClip()
             let config = coachConfig, ring = frames, previous = previousAnalysis
             // Impact in wall-clock time, for matching the watch's hand speed.
             let impactDate = positions.marks.first { $0.position == .p7 }
                 .map { Date().addingTimeInterval($0.time - coachTime) }
             analysisQueue.async {
                 var analysis = SwingAnalyzer.analyze(capture, positions: positions, handedness: config.handedness,
-                                                     angleSetting: config.angleSetting, ball: config.ball,
+                                                     angleSetting: config.angleSetting, mode: config.mode,
+                                                     ball: config.ball,
                                                      frames: ring, previous: previous)
                 analysis.impactDate = impactDate
                 self.videoQueue.async {
                     self.previousAnalysis = analysis
                     self.send(.swingAnalysed(analysis))
-                    self.saveClip(with: analysis)
+                    clip?.analysis = analysis
+                    self.saveIfReady(clip)
                 }
             }
         }
     }
 
-    /// Keeps recording a moment longer so the clip shows the finish, then saves it.
-    private func saveClip(with analysis: SwingAnalysis) {
-        guard recorder.isRecording else { return }
+    private func startRecordingIfNeeded() {
+        guard coachConfig.saveSwings else { return }
+        if let pending = pendingSave {
+            pending.perform()
+            pending.cancel()
+        }
+        if !recorder.isRecording { try? recorder.start() }
+    }
+
+    /// Keeps recording a moment longer so the clip shows the finish, then
+    /// closes it. The analysis is saved with it once both are ready.
+    private func finishClip() -> PendingClip? {
+        guard recorder.isRecording else { return nil }
         guard let start = recorder.startPTS, let first = firstFrameTime else {
             recorder.cancel()
-            return
+            return nil
         }
-        let offset = CMTimeGetSeconds(CMTimeSubtract(start, first))
-        let saved = analysis.shiftingTimes(by: -offset)
+        let clip = PendingClip(offset: CMTimeGetSeconds(CMTimeSubtract(start, first)))
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingSave = nil
-            self.recorder.stop(analyses: [saved]) { recording in
-                guard let recording else { return }
-                Recording.prune(keeping: 50)
-                self.publish { $0.lastRecording = recording }
+            self.recorder.stop { recording in
+                self.videoQueue.async {
+                    clip.closed = true
+                    clip.recording = recording
+                    self.saveIfReady(clip)
+                }
             }
         }
         pendingSave = work
         videoQueue.asyncAfter(deadline: .now() + 0.7, execute: work)
+        return clip
+    }
+
+    /// On videoQueue: saves the analysis next to the video once both exist.
+    private func saveIfReady(_ clip: PendingClip?) {
+        guard let clip, clip.closed, let analysis = clip.analysis, !clip.saved else { return }
+        clip.saved = true
+        guard let recording = clip.recording else { return }
+        recording.save(analyses: [analysis.shiftingTimes(by: -clip.offset)])
+        Recording.prune(keeping: 50)
+        publish { $0.lastRecording = recording }
     }
 
     // MARK: Helpers
@@ -394,6 +437,11 @@ final class CameraManager: NSObject, ObservableObject {
     /// Stops sending poses to the screen while it is dark (detection goes on).
     func setPoseVisible(_ visible: Bool) {
         videoQueue.async { self.showsPose = visible }
+    }
+
+    /// The last swing was deleted in Swings or Replay: nothing to replay any more.
+    func forgetLastRecordingIfDeleted() {
+        if let r = lastRecording, !FileManager.default.fileExists(atPath: r.videoURL.path) { lastRecording = nil }
     }
 
     private func publish(_ change: @escaping (CameraManager) -> Void) {
@@ -433,9 +481,11 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         // Colour only while setting up, for finding the ball.
         let ballChannel = coaching && detector.map { $0.phase != .swinging } == true
         poseQueue.async {
-            let pose = self.estimator.estimate(sampleBuffer, time: time)
+            var pose = self.estimator.estimate(sampleBuffer, time: time)
             let luma = keepFrame ? CMSampleBufferGetImageBuffer(sampleBuffer).flatMap { LumaFrame(pixelBuffer: $0, time: time, ballChannel: ballChannel) } : nil
             self.videoQueue.async {
+                // One-handed drill: follow only the hand on the club.
+                pose?.grip = self.coachConfig.mode.grip
                 self.poseBusy = false
                 if let luma, self.coaching {
                     self.frames.append(luma)
@@ -487,4 +537,16 @@ struct RateCounter {
         count = 0
         return rate
     }
+}
+
+/// A finished swing's clip and analysis, which arrive separately (videoQueue only).
+private final class PendingClip {
+    /// Video time of the clip's first frame, relative to the camera clock the analysis uses.
+    let offset: TimeInterval
+    var closed = false
+    var recording: Recording?
+    var analysis: SwingAnalysis?
+    var saved = false
+
+    init(offset: TimeInterval) { self.offset = offset }
 }

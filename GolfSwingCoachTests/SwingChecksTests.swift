@@ -66,7 +66,24 @@ final class SwingChecksTests: XCTestCase {
 
     func testHandsAboveTheHeadAtTheTop() throws {
         let a = try analysis(SyntheticSwing(faults: .handsHigh))
-        XCTAssertEqual(try XCTUnwrap(finding(a, .handsAboveHead)).severity, .major)
+        let f = try XCTUnwrap(finding(a, .handsAboveHead)); XCTAssertEqual(f.severity, .major, "\(f.value)")
+    }
+
+    func testHandsJustOverTheHeadLikeTheReferenceAreFine() throws {
+        var a = try analysis(SyntheticSwing())
+        let i = try XCTUnwrap(a.positions.firstIndex { $0.position == .p4 })
+        let nose = try XCTUnwrap(a.positions[i].pose.point(.nose))
+        for j in [Joint.leftWrist, .rightWrist] {
+            a.positions[i].pose.joints[j]?.y = nose.y - CGFloat(0.23 * a.bodyHeight)
+        }
+        let f = try XCTUnwrap(SwingAnalyzer.recheck(a).findings.first { $0.check == .handsAboveHead })
+        XCTAssertEqual(f.value, 0.23, accuracy: 0.01)
+        XCTAssertEqual(f.severity, .ok)
+    }
+
+    func testTrailForearmIsSpokenFirst() {
+        let full = CheckID.allCases.filter { !$0.isDrill && $0 != .clubheadP2 }
+        XCTAssertEqual(full.first, .trailForearm)
     }
 
     func testHandsOutPastTheTrailAnkleAtTheTop() throws {

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("handedness") private var handedness: Handedness = .right
     @AppStorage("coachLanguage") private var language: CoachLanguage = .en
     @AppStorage("cameraAngle") private var angleSetting: CameraAngleSetting = .auto
+    @AppStorage("trainingMode") private var trainingMode: TrainingMode = .fullSwing
     @AppStorage("maxFaults") private var maxFaults = 1
     @AppStorage("focusCheck") private var focusCheck = ""
     @AppStorage("speakTempo") private var speakTempo = false
@@ -14,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("saveSwings") private var saveSwings = true
     @AppStorage("frontCamera") private var frontCamera = false
     @AppStorage("showTracking") private var showTracking = false
+    @AppStorage("showGuides") private var showGuides = true
     @AppStorage("autoDark") private var autoDark = true
     @AppStorage("headphoneControl") private var headphoneControl = true
     @AppStorage("watchHandSpeed") private var watchHandSpeed = true
@@ -34,6 +36,17 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
                 } header: {
                     Text(L("Language (screen and voice)", "语言（画面和语音）"))
+                }
+
+                Section {
+                    Picker(L("Training", "训练模式"), selection: $trainingMode) {
+                        ForEach(TrainingMode.allCases) { Text($0.name(language)).tag($0) }
+                    }
+                } header: {
+                    Text(L("Training", "训练模式"))
+                } footer: {
+                    Text(L("L to L: a half swing from L to L (lead arm level, club up going back; trail arm level, club up going through). Turn the shoulders so they carry the hands, let the forearms turn over with the club head's weight, keep the lower body quiet. Practise one hand first: left only, then right only. The coach checks that the hand reaches each L, the shoulder turn each way, and a quiet lower body and head; from behind, also that the club head is over the hands at P2. Every fault is said. Videos you import are analysed in this mode too.",
+                           "L到L：从上杆的L（左臂与地面平行、杆竖起）到送杆的L（右臂与地面平行、杆竖起）的半挥杆。用转肩带手，前臂顺着杆头重量自然翻转，下盘保持稳定。先单手练：先左手，再右手。会检查手有没有到两边的L、两边转肩够不够、下盘和头稳不稳；从身后拍时还检查 P2 杆头有没有和手重叠。每个问题都会报。导入的视频也按这里选的模式分析。"))
                 }
 
                 Section(L("Golfer", "球手")) {
@@ -66,11 +79,12 @@ struct SettingsView: View {
                     Picker(L("Faults per swing", "每杆说几个问题"), selection: $maxFaults) {
                         Text("1").tag(1)
                         Text("2").tag(2)
+                        Text(L("All", "全部")).tag(99)
                     }
                     .pickerStyle(.segmented)
                     Picker(L("Focus", "专项练习"), selection: $focusCheck) {
                         Text(L("All checks", "全部检查")).tag("")
-                        ForEach(CheckID.allCases) { check in
+                        ForEach(CheckID.allCases.filter { $0.applies(to: trainingMode) }) { check in
                             Text(Phrases.checkName(check, handedness, language)).tag(check.rawValue)
                         }
                     }
@@ -109,7 +123,16 @@ struct SettingsView: View {
 
                 Section(L("Recording", "记录")) {
                     Toggle(L("Save every swing", "保存每一杆"), isOn: $saveSwings)
+                }
+
+                Section {
+                    Toggle(L("Show guide lines", "显示指示线"), isOn: $showGuides)
                     Toggle(L("Show tracking details", "显示追踪数据"), isOn: $showTracking)
+                } header: {
+                    Text(L("Display", "显示"))
+                } footer: {
+                    Text(L("Guide lines: the reference and check lines, the hand trail and the ball ring, live and in Replay. The skeleton stays. The eye button on the main screen and in Replay switches them too.",
+                           "指示线：实时画面和回放里的参考线、检查线、手的轨迹和球的红圈。骨架照常显示。主画面和回放右上角的眼睛按钮也能开关。"))
                 }
 
                 Section(L("Filming", "拍摄方法")) {

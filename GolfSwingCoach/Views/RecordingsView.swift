@@ -9,6 +9,7 @@ private struct RecordingSummary {
     var topFault: Finding?
     var handedness: Handedness = .right
     var tempo: Double?
+    var mode: TrainingMode?
     /// Hand speed from the Apple Watch (m/s).
     var handSpeed: Double?
     /// Video time of the top of the first swing, for the thumbnail.
@@ -20,17 +21,22 @@ struct RecordingsView: View {
     @AppStorage("handedness") private var handedness: Handedness = .right
     @AppStorage("coachLanguage") private var language: CoachLanguage = .en
     @AppStorage("cameraAngle") private var angleSetting: CameraAngleSetting = .auto
+    @AppStorage("trainingMode") private var trainingMode: TrainingMode = .fullSwing
     @StateObject private var importer = VideoImporter()
     @State private var recordings: [Recording] = []
     @State private var summaries: [URL: RecordingSummary] = [:]
     @State private var picked: PhotosPickerItem?
     @State private var handSpeeds = HandSpeedLog()
+    @State private var selecting = false
+    @State private var selection = Set<URL>()
+    /// Recordings waiting for "Delete?" to be confirmed.
+    @State private var toDelete: [Recording] = []
 
     private var L: Loc { Loc(lang: language) }
 
     var body: some View {
-        List {
-            if !handSpeeds.entries.isEmpty {
+        List(selection: $selection) {
+            if !handSpeeds.entries.isEmpty, !selecting {
                 HandSpeedTrend(log: handSpeeds, language: language)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
@@ -39,13 +45,37 @@ struct RecordingsView: View {
                 NavigationLink(value: Route.replay(recording)) {
                     row(recording, summaries[recording.videoURL] ?? RecordingSummary())
                 }
+                .tag(recording.id)
                 .listRowBackground(Color.white.opacity(0.06))
+                // Swipe left to delete (a full swipe deletes at once, like Mail).
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) { delete([recording]) } label: {
+                        Label(L("Delete", "删除"), systemImage: "trash")
+                    }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { toDelete = [recording] } label: {
+                        Label(L("Delete", "删除"), systemImage: "trash")
+                    }
+                }
             }
-            .onDelete { offsets in
-                // (the hand-speed trend row is not part of this ForEach)
-                offsets.map { recordings[$0] }.forEach { $0.delete() }
-                recordings.remove(atOffsets: offsets)
+        }
+        .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .safeAreaInset(edge: .bottom) {
+            if selecting { selectionBar }
+        }
+        .confirmationDialog(toDelete.count > 1 ? L("Delete \(toDelete.count) swings?", "删除 \(toDelete.count) 杆？")
+                                               : L("Delete this swing?", "删除这一杆？"),
+                            isPresented: Binding(get: { !toDelete.isEmpty }, set: { if !$0 { toDelete = [] } }),
+                            titleVisibility: .visible) {
+            Button(L("Delete", "删除"), role: .destructive) {
+                delete(toDelete)
+                toDelete = []
             }
+            Button(L("Cancel", "取消"), role: .cancel) { toDelete = [] }
+        } message: {
+            Text(L("The videos and their analysis are removed from this phone. This can't be undone.",
+                   "视频和分析会从手机上删除，无法恢复。"))
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background.ignoresSafeArea())
@@ -79,9 +109,18 @@ struct RecordingsView: View {
                 PhotosPicker(selection: $picked, matching: .videos) {
                     Label(L("Analyse video", "分析视频"), systemImage: "square.and.arrow.down")
                 }
-                .disabled(importer.progress != nil)
+                .disabled(importer.progress != nil || selecting)
+            }
+            if !recordings.isEmpty || selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(selecting ? L("Done", "完成") : L("Select", "选择")) {
+                        selecting.toggle()
+                        selection = []
+                    }
+                }
             }
         }
+        .navigationBarBackButtonHidden(selecting)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(Theme.deep, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -89,7 +128,8 @@ struct RecordingsView: View {
             guard let item else { return }
             picked = nil
             Task {
-                if let recording = await importer.run(item, handedness: handedness, angleSetting: angleSetting) {
+                if let recording = await importer.run(item, handedness: handedness, angleSetting: angleSetting,
+                                                            mode: trainingMode) {
                     reload()
                     path.append(.replay(recording))
                 }
@@ -106,6 +146,39 @@ struct RecordingsView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// Select all, and delete the selected swings.
+    private var selectionBar: some View {
+        HStack {
+            Button(selection.count == recordings.count ? L("Select none", "全不选") : L("Select all", "全选")) {
+                selection = selection.count == recordings.count ? [] : Set(recordings.map(\.id))
+            }
+            Spacer()
+            Button(role: .destructive) {
+                toDelete = recordings.filter { selection.contains($0.id) }
+            } label: {
+                Label(selection.isEmpty ? L("Delete", "删除") : L("Delete \(selection.count)", "删除 \(selection.count) 杆"),
+                      systemImage: "trash")
+            }
+            .tint(Theme.major)
+            .disabled(selection.isEmpty)
+        }
+        .font(.body.weight(.semibold))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(.ultraThinMaterial)
+    }
+
+    private func delete(_ items: [Recording]) {
+        let gone = Set(items.map(\.id))
+        items.forEach { $0.delete() }
+        withAnimation {
+            recordings.removeAll { gone.contains($0.id) }
+            selection.subtract(gone)
+        }
+        for id in gone { summaries[id] = nil }
+        if recordings.isEmpty { selecting = false }
+    }
+
     private func row(_ recording: Recording, _ s: RecordingSummary) -> some View {
         HStack(spacing: 12) {
             VideoThumbnail(url: recording.videoURL, time: s.thumbnailTime)
@@ -117,8 +190,9 @@ struct RecordingsView: View {
                     .foregroundStyle(.secondary)
                 headline(s)
                 HStack(spacing: 6) {
+                    if let mode = s.mode { Chip(text: mode.short(language), color: Theme.accent.opacity(0.35)) }
                     if let angle = s.angle { Chip(text: angle.name(language)) }
-                    if let tempo = s.tempo { Chip(text: String(format: "%.1f:1", tempo)) }
+                    if let tempo = s.tempo, s.mode == nil { Chip(text: String(format: "%.1f:1", tempo)) }
                     if let speed = s.handSpeed { Chip(text: L("Hands ", "手速 ") + SpeedUnit.text(speed, language)) }
                     if s.swingCount > 1 { Chip(text: L("\(s.swingCount) swings", "\(s.swingCount) 杆")) }
                 }
@@ -154,7 +228,7 @@ struct RecordingsView: View {
         return RecordingSummary(
             swingCount: analyses.count, angle: first.angle,
             topFault: FeedbackPlanner.rankedFaults(first, enabled: CheckID.defaultEnabled).first,
-            handedness: first.handedness, tempo: first.tempo,
+            handedness: first.handedness, tempo: first.tempo, mode: first.mode,
             handSpeed: handSpeeds.speed(for: first.id),
             thumbnailTime: first.mark(.p4)?.time ?? first.startTime)
     }

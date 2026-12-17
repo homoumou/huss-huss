@@ -8,7 +8,10 @@ struct CheckThresholds {
     var postureAfterMinor = 15.0, postureAfterMajor = 25.0
     var hipLineMinor = 0.04, hipLineMajor = 0.07
     var headHeightMinor = 0.04, headHeightMajor = 0.07
-    var handsAboveHeadMinor = 0.02, handsAboveHeadMajor = 0.08
+    /// Hands above the nose at the top, down the line. A good top can have the
+    /// hands over the head on camera (reference: about 0.23 H above the nose),
+    /// so only clearly higher than that counts.
+    var handsAboveHeadMinor = 0.30, handsAboveHeadMajor = 0.40
     /// Hands at the top, sideways from the vertical line up from the trail ankle.
     var topAnkleMinor = 0.06, topAnkleMajor = 0.12
     var trailElbowMinor = 0.0, trailElbowMajor = 0.04
@@ -36,6 +39,30 @@ struct CheckThresholds {
     var patternMinor = 0.06, patternMajor = 0.10
     /// Shaft readings below this clarity are ignored by the checks.
     var shaftConfidence = 0.3
+    /// L-to-L drill. The hand at each L, above (+) or below (−) the shoulder
+    /// line, in body heights: on the coach's reps it reaches the shoulders
+    /// (−0.01 to +0.07); his arms-only demo stops 0.10–0.13 short.
+    var lShortMinor = -0.06, lShortMajor = -0.14
+    /// P2, down the line: how far the club head may sit behind the hands
+    /// (toward the golfer's back), in body heights. Over the hands or a little
+    /// outside them is right.
+    var p2BehindMinor = 0.06, p2BehindMajor = 0.25
+    /// Hand well above the shoulders (a full swing's top is about +0.15 or
+    /// more): that's past the L.
+    var lPast = 0.12
+    /// Shoulder turn at each L, degrees (estimated from how the shoulder
+    /// line's width changes on camera). Arms only: about 0.
+    var turnMinor = 35.0, turnMajor = 20.0
+    /// Pelvis movement from address during the drill.
+    var baseMinor = 0.05, baseMajor = 0.08
+    /// Lead arm at the top vs. the address shaft line, down the line: how many
+    /// degrees steeper or flatter than parallel it may be.
+    var armPlaneMinor = 10.0, armPlaneMajor = 20.0
+    /// Club head at the top, down the line: how far it may drop below the
+    /// hands, in body heights. Level with the hands or higher is right.
+    var clubDropMinor = 0.03, clubDropMajor = 0.10
+    /// Trail forearm at the top: degrees it may lean from vertical.
+    var forearmMinor = 20.0, forearmMajor = 35.0
 }
 
 extension Handedness {
@@ -74,7 +101,8 @@ enum SwingAnalyzer {
     ///   - frames: recent video frames, to find the club shaft in (down the line only).
     ///   - previous: the last swing, to compare hand paths with.
     static func analyze(_ capture: SwingCapture, positions: SwingPositions, handedness: Handedness,
-                        angleSetting: CameraAngleSetting, ball: CGPoint? = nil, frames: FrameRing? = nil,
+                        angleSetting: CameraAngleSetting, mode: TrainingMode = .fullSwing,
+                        ball: CGPoint? = nil, frames: FrameRing? = nil,
                         previous: SwingAnalysis? = nil,
                         thresholds: CheckThresholds = CheckThresholds(), date: Date = Date()) -> SwingAnalysis {
         let aspect = capture.aspect
@@ -85,13 +113,15 @@ enum SwingAnalyzer {
             positions: positions.marks, findings: [], tempo: positions.tempo,
             backswingSeconds: positions.backswingSeconds, downswingSeconds: positions.downswingSeconds,
             ball: ball, towardBall: 1, towardTarget: 1)
+        analysis.mode = mode.isDrill ? mode : nil
         analysis.towardBall = towardBall(analysis)
         analysis.towardTarget = towardTarget(analysis)
         if let frames, analysis.angle == .downTheLine {
             analysis.shafts = ShaftEstimator.readings(analysis, frames: frames)
             analysis.estimatedBall = BallFinder.ball(for: analysis, frames: frames)
+            analysis.clubOverHandsAtP2 = ShaftEstimator.clubOverHandsAtP2(analysis, frames: frames)
         }
-        if let previous, analysis.date.timeIntervalSince(previous.date) < 15 * 60 {
+        if let previous, previous.mode == analysis.mode, analysis.date.timeIntervalSince(previous.date) < 15 * 60 {
             analysis.patternDeviation = analysis.pathDeviation(from: previous)
         }
         analysis.findings = SwingChecks.run(analysis, thresholds: thresholds)
@@ -143,13 +173,17 @@ enum SwingAnalyzer {
 enum SwingChecks {
     static func run(_ a: SwingAnalysis, thresholds t: CheckThresholds = CheckThresholds()) -> [Finding] {
         let c = Context(a)
+        let mode = a.mode ?? .fullSwing
         let all: [Finding?] = [
+            drillTurn(.drillTurnBack, .p4, c, t), drillL(.drillLBack, .p4, c, t),
+            drillTurn(.drillTurnThrough, .p9, c, t), drillL(.drillLThrough, .p9, c, t), drillSteadyBase(c, t),
+            clubheadP2(c, t),
             postureAtImpact(c, t), handsAboveHead(c, t), postureAfterImpact(c, t), hipLine(c, t),
-            topOverAnkle(c, t), flyingElbow(c, t), armTriangle(c, t), shaft(.shaftBackswing, c, t), shaft(.shaftDownswing, c, t), handsOnPlane(c, t),
+            topOverAnkle(c, t), leadArmPlane(c, t), clubAboveHead(c, t), trailForearm(c, t), flyingElbow(c, t), armTriangle(c, t), shaft(.shaftBackswing, c, t), shaft(.shaftDownswing, c, t), handsOnPlane(c, t),
             shaft(.shaftFollowThrough, c, t), hipSway(c, t), hangingBack(c, t), headSway(c, t), headHeight(c, t),
             leadArmBent(c, t), trailElbow(c, t), pattern(c, t), tempo(c, t),
         ]
-        return all.compactMap { $0 }.filter { $0.check.angles.contains(a.angle) }
+        return all.compactMap { $0 }.filter { $0.check.angles.contains(a.angle) && $0.check.applies(to: mode) }
     }
 
     private struct Context {
@@ -269,6 +303,73 @@ enum SwingChecks {
                        value: out, position: .p4, variant: variant)
     }
 
+    /// How steep a line rises, seen down the line: 0° flat, 90° straight up,
+    /// above 90° leaning over toward the ball. `from` is the lower end.
+    static func rise(from: CGPoint, to: CGPoint, towardBall: Double) -> Double? {
+        let up = Double(from.y - to.y), away = Double(from.x - to.x) * towardBall
+        guard hypot(up, away) > 1e-6 else { return nil }
+        return atan2(up, away) * 180 / .pi
+    }
+
+    /// The address shaft line's rise: the ball up through the hands at address
+    /// (the green line in Replay), else the shaft found at address.
+    static func addressShaftRise(_ a: SwingAnalysis, confidence: Double = 0.3) -> Double? {
+        let aspect = CGFloat(a.aspect)
+        if let ball = a.effectiveBall, let address = a.address,
+           let hands = SwingSignals.hands(address, aspect: aspect, minConfidence: SwingSignals.checkConfidence) {
+            return rise(from: PoseGeometry.scaled(ball, aspect: aspect), to: hands, towardBall: a.towardBall)
+        }
+        if let r = a.shaft(.p1), r.confidence >= confidence {
+            // `direction` points from the grip down to the club head.
+            return rise(from: r.direction, to: .zero, towardBall: a.towardBall)
+        }
+        return nil
+    }
+
+    /// At the top the lead arm (shoulder to wrist) runs parallel to the shaft
+    /// line at address. Steeper: hands too high, swing too upright; flatter:
+    /// hands too low, swing too flat. Value: degrees steeper than the shaft line.
+    private static func leadArmPlane(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        let h = c.a.handedness
+        guard c.dtl, let shaft = addressShaftRise(c.a, confidence: t.shaftConfidence),
+              let shoulder = c.point(h.leadShoulder, .p4),
+              let wrist = c.point(h.leadWrist, .p4) ?? c.hands(.p4),
+              // A real top: the hand well above the shoulder, the arm long enough to measure.
+              Double(hypot(wrist.x - shoulder.x, wrist.y - shoulder.y)) > 0.12 * c.height,
+              let arm = rise(from: shoulder, to: wrist, towardBall: c.a.towardBall) else { return nil }
+        let steeper = arm - shaft
+        return Finding(check: .leadArmPlane,
+                       severity: grade(abs(steeper), minor: t.armPlaneMinor, major: t.armPlaneMajor),
+                       value: steeper, position: .p4, variant: steeper >= 0 ? .armSteep : .armFlat)
+    }
+
+    /// At the top the club head stays up: never lower than the hands.
+    /// Needs the shaft found at P4. Value: club head height above the hands, in H.
+    private static func clubAboveHead(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.dtl, let r = c.a.shaft(.p4), r.confidence >= t.shaftConfidence else { return nil }
+        let rise: Double
+        if let end = r.head {
+            rise = Double(r.grip.y - end.y) / c.height
+        } else {
+            // No clear end: the shaft was seen for at least 0.1 H, so judge by that much.
+            rise = -Double(r.direction.y) * 0.1
+        }
+        return Finding(check: .clubAboveHead, severity: grade(-rise, minor: t.clubDropMinor, major: t.clubDropMajor),
+                       value: rise, position: .p4)
+    }
+
+    /// At the top the trail forearm (elbow to wrist) is close to vertical.
+    /// Value: degrees from vertical, + with the hands toward the ball.
+    private static func trailForearm(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        let h = c.a.handedness
+        guard c.dtl, let elbow = c.point(h.trailElbow, .p4), let wrist = c.point(h.trailWrist, .p4),
+              // Elbow under the hands; a flying elbow is its own check.
+              elbow.y > wrist.y, Double(hypot(wrist.x - elbow.x, wrist.y - elbow.y)) > 0.06 * c.height else { return nil }
+        let lean = atan2(Double(wrist.x - elbow.x) * c.a.towardBall, Double(elbow.y - wrist.y)) * 180 / .pi
+        return Finding(check: .trailForearm, severity: grade(abs(lean), minor: t.forearmMinor, major: t.forearmMajor),
+                       value: lean, position: .p4, variant: lean >= 0 ? .leanOut : .leanBack)
+    }
+
     /// The arm triangle at the top (hands, lead elbow, trail elbow): the trail
     /// elbow points down, no higher than the lead elbow. Value: how far the
     /// trail elbow is above the lead elbow, in H.
@@ -331,6 +432,26 @@ enum SwingChecks {
             let wrongSide = check == .shaftDownswing ? inside : -inside
             return Finding(check: check, severity: grade(wrongSide, minor: t.shaftMinor, major: t.shaftMajor),
                            value: inside, position: p)
+        }
+        return nil
+    }
+
+    /// P2 (shaft parallel to the ground going back), down the line: the club
+    /// head should be over the hands or a little outside them, never behind
+    /// them. Value: club head toward the ball from the hands, body heights.
+    private static func clubheadP2(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.dtl, c.pose(.p2) != nil else { return nil }
+        if let r = c.a.shaft(.p2), r.confidence >= t.shaftConfidence {
+            let reach = r.head.map { Double(($0.x - r.grip.x) * c.aspect) }
+                ?? Double(r.direction.x) * 0.3 * c.height
+            let outward = reach * c.a.towardBall / c.height
+            let behind = -outward
+            return Finding(check: .clubheadP2, severity: grade(behind, minor: t.p2BehindMinor, major: t.p2BehindMajor),
+                           value: outward, position: .p2,
+                           variant: behind > t.p2BehindMinor ? .behindHands : .outsideHands)
+        }
+        if c.a.clubOverHandsAtP2 == true {
+            return Finding(check: .clubheadP2, severity: .ok, value: 0, position: .p2, variant: .overHands)
         }
         return nil
     }
@@ -414,6 +535,76 @@ enum SwingChecks {
             if worst == nil || abs(drop) > abs(worst!.value) { worst = finding }
         }
         return worst
+    }
+
+    // MARK: L-to-L drill
+
+    /// Did the hand get to the L (about shoulder height)? Back at P4, through at P9.
+    private static func drillL(_ check: CheckID, _ p: PPosition, _ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.a.mode?.isDrill == true else { return nil }
+        // No L going through (the hand hardly rose after impact): judge the
+        // highest of the other positions after impact instead.
+        let options = check == .drillLThrough && c.pose(p) == nil ? [PPosition.p8, .p10] : [p]
+        let candidates = options.compactMap { q in c.hands(q).map { (q, $0) } }
+        guard let (q, _) = candidates.min(by: { $0.1.y < $1.1.y }), let pose = c.pose(q),
+              let hands = SwingSignals.hands(pose, aspect: c.aspect, minConfidence: SwingSignals.checkConfidence),
+              let shoulders = SwingSignals.shoulders(pose, aspect: c.aspect, minConfidence: SwingSignals.checkConfidence)
+        else { return nil }
+        let above = Double(shoulders.y - hands.y) / c.height
+        let severity: Severity = above < t.lShortMajor ? .major
+            : above < t.lShortMinor || above > t.lPast ? .minor : .ok
+        return Finding(check: check, severity: severity, value: above, position: q,
+                       variant: above > t.lPast ? .pastL : above < t.lShortMinor ? .shortOfL : nil)
+    }
+
+    /// How far the shoulders turned at the L, in degrees, from the width of the
+    /// shoulder line on camera. Face-on it narrows as the shoulders turn;
+    /// down the line it widens (from nearly end-on at address).
+    static func shoulderTurn(_ pose: BodyPose, address: BodyPose, angle: CameraAngle, aspect: CGFloat) -> Double? {
+        let k = SwingSignals.checkConfidence
+        func width(_ p: BodyPose) -> Double? {
+            guard let l = SwingSignals.point(p, .leftShoulder, aspect: aspect, minConfidence: k),
+                  let r = SwingSignals.point(p, .rightShoulder, aspect: aspect, minConfidence: k) else { return nil }
+            return SwingSignals.distance(l, r)
+        }
+        guard let w0 = width(address), let w = width(pose), w0 > 0,
+              let neck = SwingSignals.point(address, .neck, aspect: aspect, minConfidence: k),
+              let root = SwingSignals.point(address, .root, aspect: aspect, minConfidence: k) else { return nil }
+        let degrees = 180 / Double.pi
+        switch angle {
+        case .faceOn:
+            return acos(min(1, w / w0)) * degrees
+        case .downTheLine:
+            // Shoulders seen square on are about 0.75 of the torso length.
+            let full = 0.75 * SwingSignals.distance(neck, root)
+            guard full > 0 else { return nil }
+            return max(0, (asin(min(1, w / full)) - asin(min(1, w0 / full))) * degrees)
+        case .unknown:
+            return nil
+        }
+    }
+
+    private static func drillTurn(_ check: CheckID, _ p: PPosition, _ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.a.mode?.isDrill == true, let pose = c.pose(p), let address = c.pose(.p1),
+              let turn = shoulderTurn(pose, address: address, angle: c.a.angle, aspect: c.aspect) else { return nil }
+        let severity: Severity = turn < t.turnMajor ? .major : turn < t.turnMinor ? .minor : .ok
+        return Finding(check: check, severity: severity, value: turn, position: p)
+    }
+
+    /// The lower body stays quiet: the pelvis's biggest move from address
+    /// (sideways face-on, any direction down the line).
+    private static func drillSteadyBase(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.a.mode?.isDrill == true, let start = c.pelvis(.p1) else { return nil }
+        var worst: (Double, PPosition)?
+        for p in PPosition.allCases where p != .p1 && p != .p10 {
+            guard let pelvis = c.pelvis(p) else { continue }
+            let move = c.faceOn ? Double(abs(pelvis.x - start.x)) / c.height
+                : SwingSignals.distance(pelvis, start) / c.height
+            if worst == nil || move > worst!.0 { worst = (move, p) }
+        }
+        guard let (move, p) = worst else { return nil }
+        return Finding(check: .drillSteadyBase, severity: grade(move, minor: t.baseMinor, major: t.baseMajor),
+                       value: move, position: p)
     }
 
     /// Tour players repeat the same pattern every swing: hand path vs. the last swing.

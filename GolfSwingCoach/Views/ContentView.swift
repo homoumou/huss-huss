@@ -15,6 +15,7 @@ struct ContentView: View {
     @AppStorage("handedness") private var handedness: Handedness = .right
     @AppStorage("coachLanguage") private var language: CoachLanguage = .en
     @AppStorage("cameraAngle") private var angleSetting: CameraAngleSetting = .auto
+    @AppStorage("trainingMode") private var trainingMode: TrainingMode = .fullSwing
     @AppStorage("maxFaults") private var maxFaults = 1
     @AppStorage("focusCheck") private var focusCheck = ""
     @AppStorage("speakTempo") private var speakTempo = false
@@ -22,6 +23,8 @@ struct ContentView: View {
     @AppStorage("saveSwings") private var saveSwings = true
     @AppStorage("frontCamera") private var frontCamera = false
     @AppStorage("showTracking") private var showTracking = false
+    /// Reference lines, hand trail and ball ring (the skeleton stays).
+    @AppStorage("showGuides") private var showGuides = true
     @AppStorage("ballX") private var ballX = -1.0
     @AppStorage("ballY") private var ballY = -1.0
     @AppStorage("autoDark") private var autoDark = true
@@ -61,7 +64,8 @@ struct ContentView: View {
     }
 
     private var coachConfig: CoachConfig {
-        CoachConfig(handedness: handedness, angleSetting: angleSetting, saveSwings: saveSwings, ball: ball)
+        CoachConfig(handedness: handedness, angleSetting: angleSetting, saveSwings: saveSwings, ball: ball,
+                    mode: trainingMode)
     }
 
     private var feedbackSettings: FeedbackSettings {
@@ -91,7 +95,7 @@ struct ContentView: View {
     }
 
     private var liveLines: [OverlayLine] {
-        guard let address = referenceAddress else { return [] }
+        guard showGuides, let address = referenceAddress else { return [] }
         var lines = OverlayLine.reference(address: address, angle: liveAngle, handedness: handedness,
                                           ball: shownBall)
         if liveAngle == .downTheLine, let spine = OverlayLine.spine(camera.pose) { lines.append(spine) }
@@ -107,8 +111,9 @@ struct ContentView: View {
                 if !dark {
                     CameraPreview(session: camera.session, isRunning: camera.status == .running, position: camera.position)
                         .ignoresSafeArea()
-                    SkeletonOverlay(pose: camera.pose, imageSize: camera.imageSize, fit: .fill, handTrail: handTrail,
-                                    lines: liveLines, ball: shownBall,
+                    SkeletonOverlay(pose: camera.pose, imageSize: camera.imageSize, fit: .fill,
+                                    handTrail: showGuides ? handTrail : [],
+                                    lines: liveLines, ball: showGuides ? shownBall : nil,
                                     marked: liveAngle == .faceOn ? handedness.leadHip : nil)
                         .scaleEffect(x: mirrored ? -1 : 1, y: 1)
                         .ignoresSafeArea()
@@ -117,6 +122,7 @@ struct ContentView: View {
 
                 VStack(spacing: 10) {
                     topBar
+                    modeMenu
                     if showTracking {
                         HStack {
                             MetricsHUD(pose: camera.pose, imageSize: camera.imageSize, handedness: handedness,
@@ -197,6 +203,11 @@ struct ContentView: View {
             if camera.detectorPhase == .address, let pose { liveAddress = pose }
         }
         .onChange(of: coachConfig) { _, config in camera.updateCoachConfig(config) }
+        .onChange(of: trainingMode) { _, mode in
+            handTrail.removeAll()
+            trailTimes.removeAll()
+            if camera.isCoaching { coach.trainingModeChanged(mode, announce: true) }
+        }
         .onChange(of: feedbackSettings) { _, settings in coach.settings = settings }
         .onChange(of: language) { _, lang in coach.language = lang }
         .onChange(of: headphoneControl) { _, on in coach.voice.setRemoteControl(on, paused: !detecting) }
@@ -222,6 +233,9 @@ struct ContentView: View {
             case .pause: setDetecting(false)
             }
         }
+        .onChange(of: path) { _, path in
+            if path.isEmpty { camera.forgetLastRecordingIfDeleted() }
+        }
         .onChange(of: frontCamera) { _, front in
             liveAddress = nil
             // The detector restarts on the new camera.
@@ -243,11 +257,34 @@ struct ContentView: View {
             Spacer()
             statusPill
             Spacer()
+            CircleIconButton(systemName: showGuides ? "eye" : "eye.slash") { showGuides.toggle() }
+                .accessibilityLabel(showGuides ? L("Hide guide lines", "关掉指示线") : L("Show guide lines", "显示指示线"))
             CircleIconButton(systemName: "slider.horizontal.3") { showSettings = true }
                 .accessibilityLabel(L("Settings", "设置"))
         }
         .padding(.horizontal)
         .padding(.top, 4)
+    }
+
+    /// Full swing or the L-to-L drill (both hands, left only, right only).
+    private var modeMenu: some View {
+        Menu {
+            Picker(L("Training", "训练模式"), selection: $trainingMode) {
+                ForEach(TrainingMode.allCases) { Text($0.name(language)).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: trainingMode.grip == nil ? "figure.golf" : "hand.raised.fill")
+                Text(trainingMode.name(language))
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(trainingMode.isDrill ? .black : .white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(trainingMode.isDrill ? Theme.accent : .black.opacity(0.55), in: Capsule())
+        }
+        .accessibilityLabel(L("Training mode", "训练模式"))
     }
 
     private var statusPill: some View {
@@ -444,7 +481,7 @@ struct ContentView: View {
         if shouldCoach, !camera.isCoaching {
             liveAddress = nil
             camera.startCoaching(coachConfig)
-            coach.coachingStarted(announce: announce)
+            coach.coachingStarted(announce: announce, mode: trainingMode)
         } else if !shouldCoach, camera.isCoaching {
             camera.stopCoaching()
             coach.coachingStopped(announce: announce, idle: idle)
