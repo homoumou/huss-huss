@@ -5,6 +5,7 @@ import SwiftUI
 enum Route: Hashable {
     case swings
     case replay(Recording)
+    case pros
 }
 
 struct ContentView: View {
@@ -97,7 +98,10 @@ struct ContentView: View {
     private var liveLines: [OverlayLine] {
         guard showGuides, let address = referenceAddress else { return [] }
         var lines = OverlayLine.reference(address: address, angle: liveAngle, handedness: handedness,
-                                          ball: shownBall)
+                                          ball: shownBall, aspect: aspect)
+        if let box = OverlayLine.headBox(HeadBox(address: address, aspect: aspect), pose: camera.pose) {
+            lines.append(box)
+        }
         if liveAngle == .downTheLine, let spine = OverlayLine.spine(camera.pose) { lines.append(spine) }
         if liveAngle == .downTheLine, let triangle = OverlayLine.liveArmTriangle(camera.pose) { lines.append(triangle) }
         return lines
@@ -151,6 +155,7 @@ struct ContentView: View {
                 switch route {
                 case .swings: RecordingsView(path: $path)
                 case .replay(let recording): ReplayView(recording: recording, handedness: handedness)
+                case .pros: ProLibraryView()
                 }
             }
             .navigationTitle(L("Camera", "相机"))

@@ -121,6 +121,9 @@ enum Phrases {
         case .leadArmBent: return zh ? "顶点\(lead(h, lang))臂" : "\(lead(h, lang).capitalized) arm at the top"
         case .trailElbow: return zh ? "\(trail(h, lang))手肘位置" : "\(trail(h, lang).capitalized) elbow"
         case .flyingElbow: return zh ? "顶点\(trail(h, lang))肘朝下" : "\(trail(h, lang).capitalized) elbow down at the top"
+        case .leadArmShoulders: return zh ? "顶点\(lead(h, lang))臂和肩膀一条线" : "\(lead(h, lang).capitalized) arm on the shoulder line"
+        case .trailElbowDown: return zh ? "顶点\(trail(h, lang))肘指向地面" : "\(trail(h, lang).capitalized) elbow pointing at the ground"
+        case .gripKnee: return zh ? "下杆手和\(trail(h, lang))膝的空间" : "Room for the hands coming down"
         case .armTriangle: return zh ? "顶点手臂三角" : "Arm triangle at the top"
         case .shaftBackswing: return zh ? "上杆杆身指向" : "Shaft going back"
         case .shaftDownswing: return zh ? "下杆杆身变浅" : "Shaft shallowing"
@@ -204,11 +207,25 @@ enum Phrases {
             return zh ? "头往\(t)移太多了。" : "Your head moved too far to the \(t)."
         case .headHeight:
             if f.variant == .rose {
-                return zh ? "头抬起来了，保持头的高度。" : "Your head came up. Keep your head height."
+                return zh ? "头抬早了，击球送杆后才能抬头。"
+                    : "Your head came up early. Keep it down until the club is through."
             }
             return zh ? "头往下沉了，保持头的高度。" : "Your head dipped. Keep your head height."
         case .leadArmBent:
             return zh ? "顶点\(l)臂弯了，伸直但不要锁死。" : "Your \(l) arm bent at the top. Keep it straight, not locked."
+        case .leadArmShoulders:
+            if f.variant == .belowShoulders {
+                return zh ? "顶点\(l)臂掉到肩膀那条线下面了。\(l)臂要和两个肩膀连成一条线。"
+                    : "At the top your \(l) arm sagged below your shoulder line. Keep it in line with your shoulders."
+            }
+            return zh ? "顶点\(l)臂抬到肩膀那条线上面了，手举太高。\(l)臂要和两个肩膀连成一条线。"
+                : "At the top your \(l) arm lifted above your shoulder line. Keep it in line with your shoulders."
+        case .gripKnee:
+            return zh ? "下杆时手和\(t)膝之间的空间少了\(Int((-f.value * 100).rounded()))%，\(t)膝往球的方向顶了。给手留出空间，\(t)膝往\(l)膝方向转。"
+                : "Coming down, the room between your hands and \(t) knee shrank \(Int((-f.value * 100).rounded()))%. Give your hands room: turn your \(t) knee toward your \(l) knee, not toward the ball."
+        case .trailElbowDown:
+            return zh ? "顶点\(t)肘往后翘起来了，肘尖要指向地面。"
+                : "At the top your \(t) elbow pointed back instead of down. Point it at the ground."
         case .flyingElbow:
             return zh ? "顶点\(t)手肘飞起来了，比\(l)肘还高。\(t)肘朝下，保持手臂三角形。"
                 : "At the top your \(t) elbow flew up above your \(l) elbow. Keep it pointing down and the arm triangle whole."
@@ -292,6 +309,15 @@ enum Phrases {
         case .leadArmBent:
             return zh ? "练习：上杆做宽一点，感觉\(l)臂把杆推开。"
                 : "Drill: make the backswing wider; feel your \(l) arm push the club away."
+        case .leadArmShoulders:
+            return zh ? "练习：上杆到顶点停住，从身后看，\(l)臂顺着两个肩膀的连线伸出去，不高也不低。"
+                : "Drill: stop at the top and check from behind: your \(l) arm runs straight on from the line across your shoulders."
+        case .gripKnee:
+            return zh ? "练习：\(t)膝外侧靠一根杆子或椅背挥杆，下杆时\(t)膝往\(l)膝转，不要往前碰到它，屁股贴着臀线。"
+                : "Drill: set a stick or chair against the outside of your \(t) knee; coming down turn the knee toward your \(l) knee without pushing it forward, butt on the line."
+        case .trailElbowDown:
+            return zh ? "练习：像端盘子一样，顶点时\(t)肘尖指着地面，\(t)前臂竖直，手在\(t)脚踝正上方。"
+                : "Drill: like carrying a tray, at the top your \(t) elbow points at the ground and the forearm stands up over your \(t) ankle."
         case .flyingElbow:
             return zh ? "练习：两肘之间夹一个球或毛巾上杆，到顶点不要掉，\(t)肘一直朝地面。"
                 : "Drill: hold a ball or towel between your elbows going back, keep it there at the top, \(t) elbow pointing at the ground."
@@ -357,6 +383,19 @@ enum Phrases {
             let deg = String(format: "%.0f°", abs(f.value))
             if lang == .zh { return f.value >= 0 ? "往外倒 \(deg)" : "往后倒 \(deg)" }
             return f.value >= 0 ? "\(deg) out" : "\(deg) back"
+        }
+        if f.check == .leadArmShoulders {
+            let deg = String(format: "%.0f°", abs(f.value))
+            if lang == .zh { return f.value >= 0 ? "高 \(deg)" : "低 \(deg)" }
+            return f.value >= 0 ? "\(deg) above" : "\(deg) below"
+        }
+        if f.check == .gripKnee {
+            return String(format: "%+.0f%%", f.value * 100)
+        }
+        if f.check == .trailElbowDown {
+            let deg = String(format: "%.0f°", abs(f.value))
+            if lang == .zh { return f.value >= 0 ? "往后 \(deg)" : "往前 \(deg)" }
+            return f.value >= 0 ? "\(deg) back" : "\(deg) forward"
         }
         if f.check == .leadArmPlane {
             let deg = String(format: "%.0f°", abs(f.value))

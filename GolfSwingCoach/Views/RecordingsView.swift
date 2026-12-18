@@ -100,6 +100,12 @@ struct RecordingsView: View {
         .navigationTitle(L("Swings", "挥杆记录"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { path.append(.pros) } label: {
+                    Label(L("Pro swings", "职业挥杆"), systemImage: "person.2")
+                }
+                .disabled(selecting)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 PhotosPicker(selection: $picked, matching: .videos) {
                     Label(L("Analyse video", "分析视频"), systemImage: "square.and.arrow.down")
                 }

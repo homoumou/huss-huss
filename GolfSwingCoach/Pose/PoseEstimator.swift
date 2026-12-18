@@ -43,10 +43,15 @@ final class PoseEstimator {
         lastSeen = -.infinity
     }
 
+    /// Frames Vision could not run on at all (not frames with nobody in them).
+    /// The Simulator has no body model, so there every frame fails.
+    private(set) var failedFrames = 0
+
     private func run(_ handler: VNImageRequestHandler, time: TimeInterval) -> BodyPose? {
         do {
             try handler.perform([request])
         } catch {
+            failedFrames += 1
             return nil
         }
         let people = (request.results ?? []).compactMap { pose(from: $0, time: time) }

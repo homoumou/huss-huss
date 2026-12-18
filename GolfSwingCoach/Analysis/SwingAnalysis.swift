@@ -17,6 +17,7 @@ enum FindingVariant: String, Codable {
     case behindHands, overHands, outsideHands  // club head at P2, down the line
     case armSteep, armFlat       // lead arm at the top vs. the address shaft line
     case leanOut, leanBack       // trail forearm at the top: hands toward the ball, or behind the elbow
+    case aboveShoulders, belowShoulders  // lead arm at the top vs. the shoulder line
 }
 
 enum ValueUnit {
@@ -41,6 +42,9 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     case postureAfterImpact
     case hipLine
     case topOverAnkle
+    case leadArmShoulders
+    case trailElbowDown
+    case gripKnee
     case leadArmPlane
     case clubAboveHead
     case flyingElbow
@@ -65,7 +69,7 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     var angles: Set<CameraAngle> {
         switch self {
         case .postureAtImpact, .postureAfterImpact, .hipLine, .handsAboveHead, .trailElbow, .topOverAnkle,
-             .leadArmPlane, .clubAboveHead, .trailForearm, .flyingElbow, .armTriangle, .shaftBackswing, .shaftDownswing, .handsOnPlane, .shaftFollowThrough,
+             .leadArmPlane, .clubAboveHead, .trailForearm, .flyingElbow, .leadArmShoulders, .trailElbowDown, .gripKnee, .armTriangle, .shaftBackswing, .shaftDownswing, .handsOnPlane, .shaftFollowThrough,
              .clubheadP2:
             return [.downTheLine]
         case .hipSway, .headSway, .hangingBack, .leadArmBent:
@@ -79,7 +83,7 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     var unit: ValueUnit {
         switch self {
         case .postureAtImpact, .postureAfterImpact, .leadArmBent, .drillTurnBack, .drillTurnThrough, .leadArmPlane,
-             .trailForearm:
+             .trailForearm, .leadArmShoulders, .trailElbowDown:
             return .degrees
         case .tempo: return .ratio
         default: return .bodyHeight
@@ -99,6 +103,8 @@ enum CheckID: String, Codable, CaseIterable, Identifiable {
     var suppressedBy: CheckID? {
         switch self {
         case .postureAfterImpact: return .postureAtImpact
+        // Same fault, measured two ways: say the elbow's direction.
+        case .flyingElbow: return .trailElbowDown
         // Arms only: the turn is the fix, and the hand then reaches the L.
         case .drillLBack: return .drillTurnBack
         case .drillLThrough: return .drillTurnThrough

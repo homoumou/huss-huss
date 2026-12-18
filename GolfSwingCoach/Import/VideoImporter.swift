@@ -57,18 +57,80 @@ final class VideoImporter: ObservableObject {
         try FileManager.default.copyItem(at: source, to: destination)
         let recording = Recording(videoURL: destination)
 
-        let result = try await Self.analyze(url: destination, handedness: handedness, angleSetting: angleSetting,
+        let result: Result
+        do {
+            result = try await Self.analyze(url: destination, handedness: handedness, angleSetting: angleSetting,
                                             mode: mode) {
-            value in Task { @MainActor in self.progress = value }
+                value in Task { @MainActor in self.progress = value }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
         recording.save(poses: result.poses)
-        recording.save(analyses: result.analyses)
+        recording.save(analyses: Self.swings(in: result, handedness: handedness, angleSetting: angleSetting,
+                                             mode: mode))
         return recording
+    }
+
+    /// The swings in an imported video of yours: those the live detector
+    /// finds, else those the pro-clip finder finds. The live detector wants a
+    /// real-time swing from a still address; the finder also copes with slow
+    /// motion, no still address and cuts, so a slowed-down or trimmed video
+    /// of yours is found too.
+    nonisolated static func swings(in result: Result, handedness: Handedness, angleSetting: CameraAngleSetting,
+                                   mode: TrainingMode = .fullSwing) -> [SwingAnalysis] {
+        if !result.analyses.isEmpty { return result.analyses }
+        return ProSwingFinder.analyses(result.poses, aspect: result.aspect, handedness: handedness,
+                                       angleSetting: angleSetting, mode: mode)
     }
 
     struct Result {
         var poses: [BodyPose]
         var analyses: [SwingAnalysis]
+        /// Upright image width ÷ height.
+        var aspect: CGFloat = 9.0 / 16.0
+    }
+
+    /// Imports a pro's swing to compare against (Settings' handedness is
+    /// yours, so the pro's is asked separately). Found by the pro-clip finder,
+    /// which copes with slow motion and no still address; a clip with no
+    /// swing found is still saved, to be marked by hand.
+    func runPro(_ item: PhotosPickerItem, name: String, handedness: Handedness) async -> ProReference? {
+        progress = 0
+        defer { progress = nil }
+        do {
+            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                throw ImportError.unreadable
+            }
+            return try await importPro(at: movie.url, name: name, handedness: handedness)
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func importPro(at source: URL, name: String, handedness: Handedness) async throws -> ProReference {
+        let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension.lowercased()
+        let destination = ProReference.directory.appendingPathComponent("pro_\(UUID().uuidString).\(ext)")
+        try FileManager.default.copyItem(at: source, to: destination)
+        let recording = Recording(videoURL: destination)
+        let result: Result
+        do {
+            result = try await Self.analyze(url: destination, handedness: handedness, angleSetting: .auto) {
+                value in Task { @MainActor in self.progress = value }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        var swings = ProSwingFinder.analyses(result.poses, aspect: result.aspect, handedness: handedness)
+        if swings.isEmpty { swings = result.analyses }
+        recording.save(poses: result.poses)
+        recording.save(analyses: swings)
+        let pro = ProReference(recording: recording, info: .init(name: name, handedness: handedness))
+        pro.save()
+        return pro
     }
 
     /// Reads every frame, runs pose estimation and the swing detector.
@@ -99,10 +161,12 @@ final class VideoImporter: ObservableObject {
         var analyses: [SwingAnalysis] = []
         var frames = FrameRing()
         var lastReport = 0.0
+        var frameCount = 0
 
         while let sample = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
+            frameCount += 1
             let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
             let (found, luma) = autoreleasepool {
                 (estimator.estimate(pixelBuffer: pixels, orientation: orientation, time: time),
@@ -129,8 +193,19 @@ final class VideoImporter: ObservableObject {
             }
         }
         if reader.status == .failed { throw reader.error ?? ImportError.unreadable }
+        if let problem = Self.problem(frames: frameCount, failed: estimator.failedFrames, poses: poses.count) {
+            throw problem
+        }
 
-        return Result(poses: poses, analyses: analyses)
+        return Result(poses: poses, analyses: analyses, aspect: aspect)
+    }
+
+    /// Why a video gave nothing to work with, if it didn't: body tracking
+    /// could not run at all (the Simulator has no body model), or nobody was
+    /// seen in any frame. Saying so beats a silent "no swing found".
+    nonisolated static func problem(frames: Int, failed: Int, poses: Int) -> ImportError? {
+        guard poses == 0, frames > 0 else { return nil }
+        return failed >= frames / 2 ? .noBodyTracking : .nobodySeen
     }
 
     /// The orientation that turns the stored frames upright.
@@ -143,13 +218,20 @@ final class VideoImporter: ObservableObject {
         }
     }
 
-    enum ImportError: LocalizedError {
-        case unreadable, noVideo
+    enum ImportError: LocalizedError, Equatable {
+        case unreadable, noVideo, noBodyTracking, nobodySeen
 
         var errorDescription: String? {
+            let zh = UserDefaults.standard.string(forKey: "coachLanguage") == CoachLanguage.zh.rawValue
             switch self {
-            case .unreadable: return "Couldn't read that video."
-            case .noVideo: return "That file has no video track."
+            case .unreadable: return zh ? "读不了这个视频。" : "Couldn't read that video."
+            case .noVideo: return zh ? "这个文件里没有视频。" : "That file has no video track."
+            case .noBodyTracking:
+                return zh ? "这台设备上用不了身体识别（模拟器没有这个模型），请在 iPhone 上导入。"
+                    : "Body tracking isn't available on this device (the Simulator has no body model). Import on an iPhone."
+            case .nobodySeen:
+                return zh ? "视频里没识别到人。整个人（头到脚）要在画面里，不要太小。"
+                    : "No one was found in the video. The whole golfer, head to feet, should be in the picture and not too small."
             }
         }
     }

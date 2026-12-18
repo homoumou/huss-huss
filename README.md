@@ -30,7 +30,10 @@ headphones after each swing, so you never have to look at the screen.
 Every swing is saved (newest 50) with its analysis. In **Swings** you can
 replay each one at 1/8× to 1×, jump to P1–P10, and see every check with its
 measurement. **Analyse video** (top right in Swings) runs the same analysis on
-a video from Photos, so you can check old range videos too.
+a video from Photos, so you can check old range videos too. The swing is
+found on its own: first by the live detector; if it finds none (the video is
+slowed down, starts mid-setup or has cuts), by the pro-clip finder (see
+Compare with a pro). A video where no one is seen says so.
 
 Settings (sliders button, top right): **language English / 中文** (the whole
 screen and the voice), right/left-handed, camera angle (auto, down the line,
@@ -55,10 +58,13 @@ Down the line (from behind):
 | Hands above head | Hands clearly over the head at the top (P4): more than 30 % of body height above the nose (40 % major). A good top can show the hands a little over the head on camera (the reference is about 23 %) |
 | Hip line | Pelvis moved toward the ball at P4 or P7 |
 | Hands over the trail ankle | At the top the hands sit on the vertical line up from the right ankle |
+| Lead arm on the shoulder line | At the top the left arm continues the line from the left shoulder through the right shoulder ("前手臂和肩膀一条线"). More than 20° above or below it is minor, 35° major. Pro tops measure within about 15°; Rahm's upright top about 25°. Skipped when the shoulders haven't turned enough to show a line |
+| Room for the hands (grip–knee gap) | Down the line: the gap between the hands and the right knee coming into impact (the better of P6 and P7) vs. address. Losing more than 45 % is minor, 65 % major ("give your hands room: turn the right knee toward the left knee"). Pros lose 0–38 % |
+| Right elbow pointing at the ground | At the top the corner of the bent right arm (away from the midpoint of shoulder and wrist) points down. On camera pros point it down and back 38–53°; more than 65° back is minor, 85° (level or up, flown) major. Said instead of "Trail elbow down" when both fire |
 | Lead arm parallel to the shaft line | At the top the left arm (shoulder to wrist) is parallel to the shaft at address (the green line). More than 10° steeper means the hands are too high, more than 10° flatter means too low and flat; 20° is major |
 | Club head no lower than the hands at the top | The shaft found at the top (P4): the club head must not drop below the hands. More than 3 % of body height below is minor, 10 % major. Up, level or dropping club lines are all searched; skipped when the shaft can't be seen (it is often hidden behind the head when it drops toward the target) |
 | Trail forearm vertical at the top | **Main focus, spoken first.** Right elbow to right wrist within 20° of vertical (35° major), leaning out toward the ball or back behind you. The reference top is about 13° |
-| Head height | Head dipped or rose at P4 or P7 |
+| Head height | Head dipped or rose at P4 or P7, or came up before the release (P8): "击球送杆后才能抬头" |
 | Trail elbow down at the top | At P4 the right elbow is more than 4 % of body height above the left elbow (it flew up) |
 | Arm triangle at the top | At P4 the elbows are less than 20 % of body height apart (the triangle folded) |
 | Trail elbow (off by default) | Right elbow behind the right hip at P6 |
@@ -125,8 +131,21 @@ Drawn live and in Replay. Down the line, from the reference images:
 - **Yellow line** (Replay, around the top): the left arm, extended past the
   shoulder. It should run parallel to the green address shaft line.
   **Pink line**: the right forearm, which should stand close to vertical.
+  **White line**: the shoulder line, from the left shoulder through the right
+  one and on toward the hands; the left arm should lie along it.
   **Orange line at P4**: the club from the hands to the club head.
-- **Orange dashed vertical**: the hip line. **White dashed**: head height at address.
+- **Orange dashed vertical**: the hip line (臀线), along the back of the butt at
+  address. The body model has no point there, so it is the hip joints moved
+  away from the ball by 0.11 body heights (about 15 cm); the butt should stay
+  on it through the turn. **White dashed**: head height at address.
+- **Head box** (both views; live, Replay and Compare): a square round the head
+  at address that stays put. The head should stay in it until the release
+  (P8): in Replay and Compare it turns red when the head has moved more than
+  4 % of body height (the head-height check's first step) before P8, and goes
+  back to yellow after it, since the head may come up once the club is
+  released. Live it stays yellow. Measured on the face points seen at both
+  times, so an ear turning away does not count as movement
+  (`Analysis/HeadBox.swift`).
 - **Cyan dashed line along the spine**: at P2 the clubface should be parallel
   to it. Compare by eye for now (see limits).
 - **Clubface at the top (P4), Replay only**: a box in the top-right corner shows
@@ -247,6 +266,88 @@ shaft lying right along such a line is skipped. Down the line only; it runs
 in full swings and in the L-to-L drill. Not yet tried on your own swings: the
 6 % / 25 % limits are starting points (`p2BehindMinor`, `p2BehindMajor`).
 
+## Replay: guided replay, curves, club head trail
+
+- **Guided replay** (wand button, right of play): plays the swing at ¼ speed
+  and stops at **setup, the top, just before impact (P6) and the finish**.
+  At each stop a zoomed-in cut of the frame appears (the hands and the right
+  knee at setup and before impact, the hands at the top and finish), the
+  worst fault there is shown and spoken (or what was checked and passed),
+  then it carries on. The speaker button mutes it; ✕, play, the frame
+  buttons or the slider stop it.
+- **Checks / Curves** under the video: Curves draws three small charts over
+  the swing, each with the playhead and the top and impact marked: the
+  **grip–knee gap** (down the line, change from setup; shown at setup and
+  from P6 into the follow-through), **torso lean** (degrees, dashed line =
+  setup) and **head height** (% of body height, + is up). Drag on a chart to
+  scrub.
+- **Orange bar at knee height** (setup and into impact, down the line): from
+  the right knee to the hands, with a white tick where the hands were at
+  setup. The bar getting much shorter than the tick is the hands being
+  crowded.
+- **Orange club head trail** (down the line): solid where the club head was
+  found in the picture, dashed where it is estimated (the blurred downswing:
+  the shaft angle is carried from the last reading at the top to the ball at
+  impact, releasing late). It needs the ball (tapped, or found at address)
+  for the downswing part. Busy backgrounds and text over the video can put
+  stray points on it.
+- Opening an older swing runs the current checks on it again, so new checks
+  show up on old swings too.
+
+## Compare with a pro
+
+Swings › **people button** opens **Pro swings**, your library of pro swing
+videos. Tap **+** and pick a video from Photos (a screen recording of a reel
+from a social app works), give the golfer's name and whether they swing
+right- or left-handed. Pros are kept in `Documents/Pros`, apart from your own
+swings, and never leave the phone. There is no built-in pro library: tour
+footage is copyrighted, so you bring your own.
+
+**Finding the pro's swing.** Pro clips break the live detector's rules: they
+are often slowed down, start with no still address, replay the swing after a
+cut and carry captions. `Compare/ProSwingFinder.swift` works on the whole pose
+track by shape instead of timing: a top is a high point of the hands above the
+shoulders with the hands at least 0.35 body heights lower on each side; its
+address is where the hands sat lowest just before, in the same shot (a jump in
+the body between frames starts a new shot); P1–P10 then come from the usual
+position finder with timing limits wide enough for any speed. A clip with
+several swings lists them all (long-press › Which swing). When no swing is
+found (body tracking drops out, or the clip starts at the top), the clip opens
+in **marking**: scrub to address, top, impact and finish and tap each; the
+positions between are placed from those four. Long-press › Check or mark
+positions opens it for any pro.
+
+**Comparing.** In Replay tap the **split-screen button**, pick a pro (those
+filmed from your angle are listed first), and the two swings play in step:
+both reach every P position together, whatever their speeds, so a slow-motion
+pro clip lines up with your real-time swing. Progress is linear in time
+between positions (`SwingTimeline`).
+
+- **Frame by frame**: the frame buttons step one frame (hold to keep
+  stepping), or drag sideways over the videos, a frame every few points. Each
+  step goes to the next frame of whichever video changes first, so no frame
+  of either is skipped: a slow-motion pro clip moves on most steps, your
+  real-time swing on some. The frame number of each video is shown on top.
+  The outer buttons jump to the previous or next P position.
+- **Side by side**: both videos with their skeletons (you green, the pro cyan).
+- **Overlay**: the pro's skeleton drawn on your video, scaled to your height
+  and standing on your feet at address, mirrored if filmed from the other side
+  (`PoseAligner`).
+- **The numbers** at the playhead, for both: spine tilt, lead arm angle, lead
+  elbow (face-on only: from behind the arm crosses the chest), trail forearm
+  lean (only with the hand above the elbow), hands height and depth, hips
+  toward the ball (or target, face-on) and head height. Each golfer is measured from their own
+  address, in their own body heights, facing the same way, so size, camera
+  distance and side don't matter. Differences of 8° or 5 % of body height and
+  more are orange, the two biggest highlighted.
+- Tempo (backswing ÷ downswing) is a ratio, so it is right even for a
+  slow-motion clip, as long as the slow motion is even.
+
+Checked on four reels (three down the line, one face-on): the finder found the
+swing in the three down-the-line ones (in one, the real-speed swing and its
+slow-motion replay); the face-on one lost the body in most of the downswing
+and needs marking.
+
 ## Apple Watch hand speed
 
 Wear an Apple Watch (Series 9 or any watchOS 10+ watch) on your **lead wrist**
@@ -316,7 +417,7 @@ while you practise.
 
 ## Build
 
-Needs Xcode 16+ and an iPhone on iOS 17+ (the camera does not work in the Simulator).
+Needs Xcode 16+ and an iPhone on iOS 17+ (the camera and body tracking do not work in the Simulator).
 
 ```sh
 brew install xcodegen
@@ -352,12 +453,16 @@ The app icon is drawn by `tools/make-icon.swift`:
 | `Shaft/` | Grey frame store, the club-shaft finder, the ball finder and the top-of-swing clubface reader |
 | `Analysis/SwingChecks.swift` | Posture checks, thresholds, reference geometry |
 | `Analysis/FeedbackPlanner.swift` | Picks what to say after each swing |
+| `Analysis/SwingMetrics.swift` | Grip–knee gap, torso lean and head height at any frame, and their curves |
+| `Analysis/SwingGuide.swift` | Guided replay stops and what is said at each |
+| `Shaft/ClubheadTrail.swift` | Club head found frame by frame, the downswing estimated |
 | `Coach/Phrases.swift` | Every spoken and on-screen phrase in English and Chinese |
 | `Coach/Standby.swift` | When the camera, screen and detection run (standby, auto-off) |
 | `Coach/VoiceCoach.swift` | Speech and chime through the headphones, AirPods press to start / stop |
-| `Import/VideoImporter.swift` | Analyse a video from Photos |
+| `Import/VideoImporter.swift` | Analyse a video from Photos, or import a pro's |
+| `Compare/` | Pro clips: swing finder (any speed), library storage, progress sync, skeleton alignment, the numbers compared |
 | `Recording/SwingRecorder.swift` | Clip recording, poses and analysis JSON |
-| `Views/` | Live screen, overlay and lines, swings list (with the hand-speed trend), replay |
+| `Views/` | Live screen, overlay and lines, swings list (with the hand-speed trend), replay, pro library, marking, compare |
 | `../Shared/HandSpeed.swift` | Watch and phone: motion samples, swing finder and hand-speed integration, the message sent to the phone |
 | `Watch/` | Phone side of the watch: start/stop it, receive swings, the hand-speed log |
 | `../SwingCoachWatch/` | The watch app: golf workout, 200 Hz motion, sends each swing |
@@ -373,8 +478,14 @@ The app icon is drawn by `tools/make-icon.swift`:
   not yet on your own swings (the tutor reel has its status bar over the club
   head at the top). The clubface at P2 still needs a custom Core ML club model
   trained on labelled swing frames.
-- Slow-motion videos (like most coaching reels) are not analysed: the swing
-  timing limits are for real-time swings.
+- No 3D body: everything is measured on the 2D picture, so the angles
+  depend on where the phone stands (down the line or face-on, at hand height).
+- In the Simulator the replay video can stall (no audio output there); the
+  guided replay then steps through the frames itself.
+- Importing a video needs a real iPhone: the Simulator has no body-tracking
+  model, so an import there stops with "body tracking isn't available"
+  instead of finding nothing. The unit tests use synthetic swings and run in
+  the Simulator.
 - You need about half a second of stillness at address for the chime and the
   saved clip. Swings without a clear pause are still analysed and spoken, but
   not saved.

@@ -104,6 +104,63 @@ final class SwingChecksTests: XCTestCase {
         XCTAssertLessThan(clean.value, 0, "trail elbow should sit below the lead elbow")
     }
 
+    /// Moves joints of the P4 pose (square-space points, x toward the ball for
+    /// the synthetic golfer) and runs the checks again.
+    private func atTop(_ a: SwingAnalysis, _ joints: [Joint: CGPoint]) throws -> SwingAnalysis {
+        var a = a
+        let i = try XCTUnwrap(a.positions.firstIndex { $0.position == .p4 })
+        for (joint, p) in joints {
+            a.positions[i].pose.joints[joint] = CGPoint(x: p.x / CGFloat(a.aspect), y: p.y)
+            a.positions[i].pose.confidence[joint] = 0.9
+        }
+        a.findings = SwingChecks.run(a)
+        return a
+    }
+
+    func testLeadArmOnTheShoulderLine() throws {
+        let a = try analysis(SyntheticSwing())
+        XCTAssertNil(finding(a, .leadArmShoulders), "no shoulder turn on camera: nothing to measure")
+        // Shoulders turned: lead (under the chin) to trail, rising 18° away from the ball.
+        let lead = CGPoint(x: 0.36, y: 0.40)
+        let r = 18 * Double.pi / 180
+        let trail = CGPoint(x: lead.x - CGFloat(cos(r)) * 0.09, y: lead.y - CGFloat(sin(r)) * 0.09)
+        func arm(_ degrees: Double) -> CGPoint {
+            let q = (18 + degrees) * .pi / 180
+            return CGPoint(x: lead.x - CGFloat(cos(q)) * 0.12, y: lead.y - CGFloat(sin(q)) * 0.12)
+        }
+        var f = try XCTUnwrap(finding(atTop(a, [.leftShoulder: lead, .rightShoulder: trail, .leftWrist: arm(5)]),
+                                      .leadArmShoulders))
+        XCTAssertEqual(f.value, 5, accuracy: 0.5)
+        XCTAssertEqual(f.severity, .ok)
+        f = try XCTUnwrap(finding(atTop(a, [.leftShoulder: lead, .rightShoulder: trail, .leftWrist: arm(28)]),
+                                  .leadArmShoulders))
+        XCTAssertEqual(f.severity, .minor)
+        XCTAssertEqual(f.variant, .aboveShoulders)
+        XCTAssertTrue(Phrase.fault(f, .right).text(.zh).contains("和两个肩膀连成一条线"))
+        f = try XCTUnwrap(finding(atTop(a, [.leftShoulder: lead, .rightShoulder: trail, .leftWrist: arm(-40)]),
+                                  .leadArmShoulders))
+        XCTAssertEqual(f.severity, .major)
+        XCTAssertEqual(f.variant, .belowShoulders)
+        XCTAssertEqual(Phrases.value(f, .zh), "低 40°")
+    }
+
+    func testTrailElbowPointsAtTheGround() throws {
+        let clean = try XCTUnwrap(finding(analysis(SyntheticSwing()), .trailElbowDown))
+        XCTAssertFalse(clean.isFault, "\(clean.value)")
+        XCTAssertEqual(clean.value, 45, accuracy: 10)
+        let flying = try XCTUnwrap(finding(analysis(SyntheticSwing(faults: .flyingElbow)), .trailElbowDown))
+        XCTAssertEqual(flying.severity, .major, "\(flying.value)")
+        XCTAssertTrue(Phrase.fault(flying, .right).text(.zh).contains("肘尖要指向地面"))
+        // Elbow straight back from the shoulder–wrist midpoint: level, flown.
+        let a = try analysis(SyntheticSwing())
+        let f = try XCTUnwrap(finding(atTop(a, [.rightShoulder: CGPoint(x: 0.34, y: 0.39),
+                                                .rightWrist: CGPoint(x: 0.25, y: 0.30),
+                                                .rightElbow: CGPoint(x: 0.22, y: 0.345)]), .trailElbowDown))
+        XCTAssertEqual(f.value, 90, accuracy: 3)
+        XCTAssertEqual(f.severity, .major)
+        XCTAssertEqual(CheckID.flyingElbow.suppressedBy, .trailElbowDown)
+    }
+
     func testArmTriangleFoldingAtTheTop() throws {
         let a = try analysis(SyntheticSwing(faults: .narrowTriangle))
         let f = try XCTUnwrap(finding(a, .armTriangle))
@@ -123,6 +180,23 @@ final class SwingChecksTests: XCTestCase {
         let f = try XCTUnwrap(finding(a, .headHeight))
         XCTAssertTrue(f.isFault)
         XCTAssertEqual(f.variant, .dipped)
+    }
+
+    func testHeadUpBeforeTheRelease() throws {
+        for view in [SyntheticSwing.View.downTheLine, .faceOn] {
+            let a = try analysis(SyntheticSwing(view: view, faults: .earlyHeadUp))
+            let f = try XCTUnwrap(finding(a, .headHeight), "\(view)")
+            XCTAssertTrue(f.isFault, "\(view)")
+            XCTAssertEqual(f.variant, .rose)
+            XCTAssertEqual(f.position, .p8)
+            XCTAssertTrue(Phrases.fault(f, .right, .zh).contains("击球送杆后才能抬头"))
+        }
+    }
+
+    func testHeadDippingAtTheReleaseIsNotFlaggedThere() throws {
+        // At P8 only lifting counts: a clean swing has no head finding there.
+        let a = try analysis(SyntheticSwing())
+        XCTAssertFalse(a.findings.contains { $0.check == .headHeight && $0.position == .p8 && $0.isFault })
     }
 
     func testFaceOnHipSway() throws {
@@ -198,5 +272,20 @@ final class SwingChecksTests: XCTestCase {
         XCTAssertEqual(withBall.count, 4)
         guard case let .ray(from, _) = withBall[0].shape else { return XCTFail("first line is the shaft plane") }
         XCTAssertEqual(from, CGPoint(x: 0.8, y: 0.9))
+    }
+
+    func testHipLineSitsBehindTheButt() throws {
+        let a = try analysis(SyntheticSwing())
+        let address = try XCTUnwrap(a.address)
+        let g = ReferenceGeometry(address: address, handedness: .right, ball: nil, aspect: CGFloat(a.aspect))
+        let hipX = try XCTUnwrap(g.hipX), buttX = try XCTUnwrap(g.buttX), hands = try XCTUnwrap(address.hands)
+        // Behind the hips, on the side away from the ball (the hands).
+        XCTAssertLessThan((buttX - hipX) * (hands.x - hipX), 0)
+        XCTAssertEqual(abs(buttX - hipX) * CGFloat(a.aspect), ReferenceGeometry.buttDepth * CGFloat(a.bodyHeight),
+                       accuracy: 0.01)
+        // The dashed line is drawn there.
+        let lines = OverlayLine.reference(address: address, angle: .downTheLine, handedness: .right, ball: nil,
+                                          aspect: CGFloat(a.aspect))
+        XCTAssertTrue(lines.contains { if case let .vertical(x, _) = $0.shape { return x == buttX }; return false })
     }
 }

@@ -63,6 +63,16 @@ struct CheckThresholds {
     var clubDropMinor = 0.03, clubDropMajor = 0.10
     /// Trail forearm at the top: degrees it may lean from vertical.
     var forearmMinor = 20.0, forearmMajor = 35.0
+    /// Lead arm at the top vs. the shoulder line, down the line, degrees.
+    /// Pros: within about 15°, the most upright about 25°.
+    var armShouldersMinor = 20.0, armShouldersMajor = 35.0
+    /// Where the trail elbow points at the top, down the line: degrees back
+    /// from straight down (toward the golfer's back). On camera a good elbow
+    /// points down and back about 40–55°; level (90°) or up has flown.
+    var elbowBackMinor = 65.0, elbowBackMajor = 85.0
+    /// Room between the hands and the trail knee coming into impact (the
+    /// better of P6 and P7) vs. address. Pros lose 0–38 %.
+    var gripKneeMinor = 0.45, gripKneeMajor = 0.65
 }
 
 extension Handedness {
@@ -71,6 +81,7 @@ extension Handedness {
     var leadHip: Joint { self == .right ? .leftHip : .rightHip }
     var trailHip: Joint { self == .right ? .rightHip : .leftHip }
     var trailAnkle: Joint { self == .right ? .rightAnkle : .leftAnkle }
+    var trailKnee: Joint { self == .right ? .rightKnee : .leftKnee }
 }
 
 /// Reference lines for the down-the-line view, from your checkpoint image:
@@ -82,9 +93,17 @@ struct ReferenceGeometry: Equatable {
     var addressHands: CGPoint?
     var trailAnkle: CGPoint?
     var hipX: CGFloat?
+    /// The back of the butt at address (down the line): the hip line. The body
+    /// model has no point there, so it is the hips moved away from the ball
+    /// by `buttDepth`. Nil without the aspect, the body height or the hands.
+    var buttX: CGFloat?
     var headY: CGFloat?
 
-    init(address: BodyPose, handedness: Handedness, ball: CGPoint?) {
+    /// From the hip joints back to the back of the butt, in body heights (neck
+    /// to ankles): about 15 cm on a 1.75 m golfer bent over at address.
+    static let buttDepth: CGFloat = 0.11
+
+    init(address: BodyPose, handedness: Handedness, ball: CGPoint?, aspect: CGFloat? = nil) {
         self.ball = ball
         addressHands = address.hands
         trailAnkle = address.point(handedness.trailAnkle)
@@ -93,6 +112,11 @@ struct ReferenceGeometry: Equatable {
         let hips = [address.point(.leftHip), address.point(.rightHip)].compactMap { $0 }
         hipX = hips.isEmpty ? address.point(.root)?.x : hips.map(\.x).reduce(0, +) / CGFloat(hips.count)
         headY = (address.point(.nose) ?? address.point(.leftEar) ?? address.point(.rightEar))?.y
+        if let aspect, aspect > 0, let hipX, let hands = address.hands,
+           let h = SwingSignals.bodyHeight(address, aspect: aspect) {
+            let towardBall: CGFloat = hands.x >= hipX ? 1 : -1
+            buttX = hipX - towardBall * Self.buttDepth * CGFloat(h) / aspect
+        }
     }
 }
 
@@ -179,7 +203,7 @@ enum SwingChecks {
             drillTurn(.drillTurnThrough, .p9, c, t), drillL(.drillLThrough, .p9, c, t), drillSteadyBase(c, t),
             clubheadP2(c, t),
             postureAtImpact(c, t), handsAboveHead(c, t), postureAfterImpact(c, t), hipLine(c, t),
-            topOverAnkle(c, t), leadArmPlane(c, t), clubAboveHead(c, t), trailForearm(c, t), flyingElbow(c, t), armTriangle(c, t), shaft(.shaftBackswing, c, t), shaft(.shaftDownswing, c, t), handsOnPlane(c, t),
+            topOverAnkle(c, t), leadArmShoulders(c, t), trailElbowDown(c, t), gripKnee(c, t), leadArmPlane(c, t), clubAboveHead(c, t), trailForearm(c, t), flyingElbow(c, t), armTriangle(c, t), shaft(.shaftBackswing, c, t), shaft(.shaftDownswing, c, t), handsOnPlane(c, t),
             shaft(.shaftFollowThrough, c, t), hipSway(c, t), hangingBack(c, t), headSway(c, t), headHeight(c, t),
             leadArmBent(c, t), trailElbow(c, t), pattern(c, t), tempo(c, t),
         ]
@@ -291,7 +315,6 @@ enum SwingChecks {
                        value: above, position: .p4)
     }
 
-    /// Hands at the top between the ball-to-hands and ball-to-neck lines. Needs the ball.
     /// At the top the hands sit on a vertical line up from the trail ankle
     /// (address). Value: signed offset toward the ball, in H.
     private static func topOverAnkle(_ c: Context, _ t: CheckThresholds) -> Finding? {
@@ -368,6 +391,63 @@ enum SwingChecks {
         let lean = atan2(Double(wrist.x - elbow.x) * c.a.towardBall, Double(elbow.y - wrist.y)) * 180 / .pi
         return Finding(check: .trailForearm, severity: grade(abs(lean), minor: t.forearmMinor, major: t.forearmMajor),
                        value: lean, position: .p4, variant: lean >= 0 ? .leanOut : .leanBack)
+    }
+
+    /// At the top the lead arm lies on the shoulder line: from the lead
+    /// shoulder through the trail shoulder, on out to the hands. Value: degrees
+    /// the arm is above (+, lifted) or below (−, under the shoulders) that line.
+    private static func leadArmShoulders(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        let h = c.a.handedness
+        guard c.dtl, let lead = c.point(h.leadShoulder, .p4), let trail = c.point(h.trailShoulder, .p4),
+              let wrist = c.point(h.leadWrist, .p4) ?? c.hands(.p4) else { return nil }
+        let sx = Double(trail.x - lead.x), sy = Double(trail.y - lead.y)
+        let wx = Double(wrist.x - lead.x), wy = Double(wrist.y - lead.y)
+        let shoulders = hypot(sx, sy)
+        // The shoulders turned enough to show a line, and the arm long enough to measure.
+        guard shoulders > 0.10 * c.height, hypot(wx, wy) > 0.12 * c.height else { return nil }
+        let ux = sx / shoulders, uy = sy / shoulders
+        // The side of the line that is up on screen.
+        let (nx, ny) = -ux < 0 ? (uy, -ux) : (-uy, ux)
+        let along = wx * ux + wy * uy, up = wx * nx + wy * ny
+        guard along > 0 else { return nil }
+        let degrees = atan2(up, along) * 180 / .pi
+        return Finding(check: .leadArmShoulders,
+                       severity: grade(abs(degrees), minor: t.armShouldersMinor, major: t.armShouldersMajor),
+                       value: degrees, position: .p4, variant: degrees >= 0 ? .aboveShoulders : .belowShoulders)
+    }
+
+    /// At the top the trail elbow points at the ground: the bent arm's corner
+    /// (away from the shoulder–wrist midpoint) faces down, not back or up.
+    /// Value: degrees back from straight down; negative points toward the ball.
+    private static func trailElbowDown(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        let h = c.a.handedness
+        guard c.dtl, let s = c.point(h.trailShoulder, .p4), let e = c.point(h.trailElbow, .p4),
+              let w = c.point(h.trailWrist, .p4) else { return nil }
+        let mx = Double(s.x + w.x) / 2, my = Double(s.y + w.y) / 2
+        let vx = Double(e.x) - mx, vy = Double(e.y) - my
+        // The arm must be folded, or there is no corner to point.
+        guard hypot(vx, vy) > 0.02 * c.height,
+              Double(hypot(e.x - s.x, e.y - s.y)) > 0.06 * c.height,
+              Double(hypot(w.x - e.x, w.y - e.y)) > 0.06 * c.height else { return nil }
+        let back = atan2(-vx * c.a.towardBall, vy) * 180 / .pi
+        return Finding(check: .trailElbowDown, severity: grade(back, minor: t.elbowBackMinor, major: t.elbowBackMajor),
+                       value: back, position: .p4)
+    }
+
+    /// "Give your hands room on the downswing": coming into impact the gap
+    /// between the hands and the trail knee stays close to what it was at
+    /// address. Value: the change, −0.46 = 46 % less room. The better of P6
+    /// and P7 counts, so one blurred frame does not decide it.
+    private static func gripKnee(_ c: Context, _ t: CheckThresholds) -> Finding? {
+        guard c.dtl else { return nil }
+        var best: (Double, PPosition)?
+        for p in [PPosition.p6, .p7] {
+            guard let pose = c.pose(p), let change = SwingMetric.gripKnee.value(pose, c.a) else { continue }
+            if best == nil || change > best!.0 { best = (change, p) }
+        }
+        guard let (change, p) = best else { return nil }
+        return Finding(check: .gripKnee, severity: grade(-change, minor: t.gripKneeMinor, major: t.gripKneeMajor),
+                       value: change, position: p)
     }
 
     /// The arm triangle at the top (hands, lead elbow, trail elbow): the trail
@@ -524,11 +604,15 @@ enum SwingChecks {
 
     // MARK: Both angles
 
+    /// The head should keep its address height at the top and impact, and not
+    /// come up before the release (P8): "击球送杆后才能抬头", lift the head only
+    /// once the club has been sent through. At P8 only lifting counts.
     private static func headHeight(_ c: Context, _ t: CheckThresholds) -> Finding? {
         var worst: Finding?
-        for p in [PPosition.p4, .p7] {
+        for p in [PPosition.p4, .p7, .p8] {
             guard let (start, later) = c.head(.p1, p) else { continue }
             let drop = Double(later.y - start.y) / c.height
+            if p == .p8, drop >= 0 { continue }
             let finding = Finding(check: .headHeight,
                                   severity: grade(abs(drop), minor: t.headHeightMinor, major: t.headHeightMajor),
                                   value: drop, position: p, variant: drop > 0 ? .dipped : .rose)

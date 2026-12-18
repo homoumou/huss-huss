@@ -8,7 +8,7 @@ final class ReplayModel: ObservableObject {
     let recording: Recording
     let poses: [BodyPose]
     @Published var analyses: [SwingAnalysis]
-    @Published var selected = 0 { didSet { if selected != oldValue { loadThumbnails() } } }
+    @Published var selected = 0 { didSet { if selected != oldValue { stopGuide(); loadThumbnails() } } }
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var imageSize = CGSize(width: 1080, height: 1920)
@@ -18,6 +18,18 @@ final class ReplayModel: ObservableObject {
     @Published var thumbnails: [PPosition: UIImage] = [:]
     /// The club head at the top (P4), enlarged, with what was read from it. Down the line only.
     @Published var topClub: TopClub?
+    /// Grip–knee gap, torso lean and head height over the selected swing.
+    @Published var curves: [MetricCurve] = []
+    /// The club head's path through the selected swing (down the line only).
+    @Published var clubTrail: [ClubheadSample] = []
+    private var clubTrailTask: Task<Void, Never>?
+    /// Guided replay: playing from stop to stop, and the stop being shown.
+    @Published var guiding = false
+    @Published var guideStop: GuideStop?
+    /// The frame at the stop, zoomed in on the part that matters there.
+    @Published var guideZoom: UIImage?
+    private var guideTask: Task<Void, Never>?
+    private let speech = AVSpeechSynthesizer()
 
     nonisolated(unsafe) private var observer: Any?
     private var frameDuration = 1.0 / 120
@@ -28,7 +40,8 @@ final class ReplayModel: ObservableObject {
         self.recording = recording
         player = AVPlayer(url: recording.videoURL)
         poses = recording.loadPoses().sorted { $0.time < $1.time }
-        analyses = recording.loadAnalyses()
+        // Checks run again with the current rules, so older swings show newer checks too.
+        analyses = recording.loadAnalyses().map { SwingAnalyzer.recheck($0) }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 120), queue: .main) {
             [weak self] time in
             MainActor.assumeIsolated {
@@ -126,7 +139,38 @@ final class ReplayModel: ObservableObject {
         }
     }
 
+    /// Finds the club head in each frame of the swing, off the main thread.
+    func loadClubTrail() {
+        clubTrailTask?.cancel()
+        clubTrail = []
+        guard let a = analysis, a.angle == .downTheLine else { return }
+        let url = recording.videoURL, poses = poses
+        clubTrailTask = Task { [weak self] in
+            let trail = await Task.detached(priority: .utility) {
+                await ClubheadTrail.scan(url: url, analysis: a, poses: poses, orientation: VideoImporter.orientation(for:))
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.clubTrail = trail
+        }
+    }
+
+    /// The club head's path from the start of the swing up to now: solid where
+    /// it was found in the picture, dashed where it was estimated.
+    var clubTrailLines: [OverlayLine] {
+        guard let a = analysis, !clubTrail.isEmpty, currentTime >= a.startTime - 0.05,
+              currentTime <= a.endTime + 1 else { return [] }
+        let shown = clubTrail.filter { $0.time <= currentTime + 0.001 }
+        guard shown.count > 1 else { return [] }
+        return zip(shown, shown.dropFirst()).compactMap { p, q in
+            guard q.time - p.time <= 0.06 else { return nil }
+            return OverlayLine(shape: .segment(from: p.head, to: q.head), color: .orange,
+                               dashed: !(p.found && q.found), width: 2)
+        }
+    }
+
     func loadThumbnails() {
+        curves = analysis.map { MetricCurve.curves($0, poses: poses) } ?? []
+        loadClubTrail()
         loadTopClub()
         thumbnailTask?.cancel()
         thumbnails = [:]
@@ -147,6 +191,7 @@ final class ReplayModel: ObservableObject {
     }
 
     func togglePlay() {
+        stopGuide()
         if player.rate != 0 {
             player.pause()
         } else {
@@ -167,6 +212,7 @@ final class ReplayModel: ObservableObject {
     }
 
     func step(frames: Int) {
+        stopGuide()
         player.pause()
         isPlaying = false
         seek(to: min(max(0, currentTime + Double(frames) * frameDuration), duration))
@@ -177,7 +223,131 @@ final class ReplayModel: ObservableObject {
         isPlaying = false
     }
 
+    /// A scrub by the user (slider, curves): ends a guided replay.
+    func scrub(to seconds: Double) {
+        stopGuide()
+        pause()
+        seek(to: seconds)
+    }
+
+    // MARK: Guided replay
+
+    /// Plays the swing slowly, stopping at setup, the top, just before impact
+    /// and the finish. At each stop the frame is zoomed in on what matters
+    /// there and the worst fault (or a pass) is shown and, with `voice`, said.
+    func startGuide(language: CoachLanguage, voice: Bool) {
+        stopGuide()
+        guard let a = analysis else { return }
+        let stops = SwingGuide.stops(a)
+        guard !stops.isEmpty else { return }
+        guiding = true
+        if voice {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
+        let url = recording.videoURL
+        guideTask = Task { [weak self] in
+            for (i, stop) in stops.enumerated() {
+                guard let self, !Task.isCancelled else { return }
+                self.guideStop = nil
+                self.guideZoom = nil
+                if i == 0 {
+                    self.player.pause()
+                    self.seek(to: stop.time)
+                } else {
+                    // Slow to the next stop; the follow-through a little faster.
+                    let rate: Float = stop.stage == .finish ? 0.5 : 0.25
+                    self.player.rate = rate
+                    self.isPlaying = true
+                    var last = self.currentTime, lastMoved = Date()
+                    while self.currentTime < stop.time - 0.004 {
+                        try? await Task.sleep(for: .milliseconds(15))
+                        if Task.isCancelled { return }
+                        if self.player.rate == 0 { break }
+                        if self.currentTime > last + 0.0005 {
+                            last = self.currentTime
+                            lastMoved = Date()
+                        } else if Date().timeIntervalSince(lastMoved) > 0.4 {
+                            // Playback is not moving (it can stall with no audio
+                            // output): step through the frames by seeking instead.
+                            self.player.pause()
+                            var t = self.currentTime
+                            while t < stop.time - 0.004 {
+                                t = min(stop.time, t + Double(rate) / 30)
+                                self.seek(to: t)
+                                try? await Task.sleep(for: .milliseconds(33))
+                                if Task.isCancelled { return }
+                            }
+                            break
+                        }
+                    }
+                    self.player.pause()
+                    self.seek(to: stop.time)
+                }
+                self.isPlaying = false
+                self.guideStop = stop
+                let shown = Date()
+                let said = SwingGuide.caption(stop, a.handedness, language).said
+                if voice { self.say(said, language) }
+                // Long enough to read it; longer while it is being said, but
+                // never stuck if the speech never reports that it finished.
+                let readTime = 3.0
+                let sayTime = voice ? Double(said.count) * (language == .zh ? 0.32 : 0.09) + 1.5 : 0
+                if let focus = stop.focus {
+                    let zoom = await Self.zoom(url, time: stop.time, focus: focus, bodyHeight: a.bodyHeight)
+                    if Task.isCancelled { return }
+                    self.guideZoom = zoom
+                }
+                while !Task.isCancelled {
+                    let elapsed = Date().timeIntervalSince(shown)
+                    if elapsed >= readTime, !self.speech.isSpeaking || elapsed >= max(readTime, sayTime) { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            self?.guiding = false
+        }
+    }
+
+    func stopGuide() {
+        guard guiding || guideTask != nil else { return }
+        guideTask?.cancel()
+        guideTask = nil
+        speech.stopSpeaking(at: .immediate)
+        player.pause()
+        isPlaying = false
+        guiding = false
+        guideStop = nil
+        guideZoom = nil
+    }
+
+    private func say(_ text: String, _ language: CoachLanguage) {
+        speech.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == language.speechCode }
+        utterance.voice = voices.max { $0.quality.rawValue < $1.quality.rawValue }
+            ?? AVSpeechSynthesisVoice(language: language.speechCode)
+        speech.speak(utterance)
+    }
+
+    /// A square cut of the frame at `time`, about half a body height across,
+    /// centred on `focus` (normalized).
+    nonisolated static func zoom(_ url: URL, time: TimeInterval, focus: CGPoint, bodyHeight: Double) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        guard let (frame, _) = try? await generator.image(at: CMTime(seconds: max(0, time), preferredTimescale: 600))
+        else { return nil }
+        let w = CGFloat(frame.width), h = CGFloat(frame.height)
+        let side = min(max(CGFloat(bodyHeight) * 0.55 * h, 80), min(w, h))
+        var rect = CGRect(x: focus.x * w - side / 2, y: focus.y * h - side / 2, width: side, height: side)
+        rect.origin.x = min(max(0, rect.origin.x), w - side)
+        rect.origin.y = min(max(0, rect.origin.y), h - side)
+        return frame.cropping(to: rect.integral).map { UIImage(cgImage: $0) }
+    }
+
     func jump(to position: PPosition) {
+        stopGuide()
         guard let mark = analysis?.mark(position) else { return }
         pause()
         seek(to: mark.time)
@@ -277,6 +447,12 @@ struct ReplayView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("showTracking") private var showTracking = false
     @AppStorage("showGuides") private var showGuides = true
+    @State private var choosingPro = false
+    @State private var compareWith: ProReference?
+    @State private var panel: Panel = .findings
+    @AppStorage("guideVoice") private var guideVoice = true
+
+    private enum Panel: Hashable { case findings, curves }
 
     init(recording: Recording, handedness: Handedness) {
         _model = StateObject(wrappedValue: ReplayModel(recording: recording))
@@ -288,14 +464,27 @@ struct ReplayView: View {
     private var lines: [OverlayLine] {
         guard showGuides, let a = model.analysis, let address = a.address else { return [] }
         var lines = OverlayLine.reference(address: address, angle: a.angle, handedness: a.handedness,
-                                          ball: a.effectiveBall)
+                                          ball: a.effectiveBall, aspect: CGFloat(a.aspect))
+        if let box = OverlayLine.headBox(HeadBox(a), pose: model.currentPose, time: model.currentTime,
+                                         freeAfter: HeadBox.freeAfter(a)) {
+            lines.append(box)
+        }
         if a.angle == .downTheLine, let spine = OverlayLine.spine(model.currentPose) { lines.append(spine) }
+        lines += model.clubTrailLines
         if let p = model.currentPosition, let reading = a.shaft(p) {
             lines.append(p == .p4 ? .clubAtTop(reading, analysis: a) : .shaft(reading, analysis: a))
+        }
+        // The room for the hands: at setup and coming into impact.
+        let t = model.currentTime
+        let intoImpact = SwingMetric.gripKnee.shows(at: t, a) && t > a.takeawayTime && t <= (a.mark(.p7)?.time ?? t) + 0.05
+        let atSetup = t >= a.startTime - 0.3 && t <= a.takeawayTime
+        if intoImpact || atSetup || model.guideStop?.stage == .setup || model.guideStop?.stage == .preImpact {
+            lines += OverlayLine.gripKnee(model.currentPose, analysis: a)
         }
         if let window = a.armTriangleWindow, window.contains(model.currentTime) {
             if let triangle = OverlayLine.armTriangle(model.currentPose) { lines.append(triangle) }
             if let arm = OverlayLine.leadArm(model.currentPose, handedness: a.handedness) { lines.append(arm) }
+            if let line = OverlayLine.shoulderLine(model.currentPose, handedness: a.handedness) { lines.append(line) }
             if let forearm = OverlayLine.trailForearm(model.currentPose, handedness: a.handedness) { lines.append(forearm) }
         }
         return lines
@@ -322,10 +511,26 @@ struct ReplayView: View {
                 PositionSlider(model: model)
                     .padding(.horizontal)
                 transport
-                if let analysis = model.analysis {
-                    FindingsList(analysis: analysis, language: language,
-                                 handSpeed: handSpeeds.speed(for: analysis.id)) { model.pause(); model.seek(to: $0) }
-                        .frame(height: 180)
+                if let analysis = model.analysis, model.guiding {
+                    GuidePanel(model: model, analysis: analysis, language: language, voice: $guideVoice)
+                        .frame(height: 216)
+                } else if let analysis = model.analysis {
+                    VStack(spacing: 8) {
+                        Picker(L("Show", "显示"), selection: $panel) {
+                            Text(L("Checks", "问题")).tag(Panel.findings)
+                            Text(L("Curves", "数据曲线")).tag(Panel.curves)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        switch panel {
+                        case .findings:
+                            FindingsList(analysis: analysis, language: language,
+                                         handSpeed: handSpeeds.speed(for: analysis.id)) { model.scrub(to: $0) }
+                        case .curves:
+                            MetricStrip(model: model, analysis: analysis, language: language)
+                        }
+                    }
+                    .frame(height: 216)
                 } else {
                     Text(L("No swing analysis for this video.", "这个视频没有挥杆分析。"))
                         .font(.footnote)
@@ -344,6 +549,16 @@ struct ReplayView: View {
         // The system bar background, so the title does not sit on the video.
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
+            if model.analysis != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.pause()
+                        choosingPro = true
+                    } label: {
+                        Label(L("Compare with a pro", "和职业对比"), systemImage: "rectangle.split.2x1")
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showGuides.toggle() } label: {
                     Label(showGuides ? L("Hide guide lines", "关掉指示线") : L("Show guide lines", "显示指示线"),
@@ -368,7 +583,29 @@ struct ReplayView: View {
             Text(L("The video and its analysis are removed from this phone. This can't be undone.",
                    "视频和分析会从手机上删除，无法恢复。"))
         }
-        .onDisappear { model.player.pause() }
+        .sheet(isPresented: $choosingPro) {
+            NavigationStack {
+                ProLibraryView(myAngle: model.analysis?.angle) { pro in
+                    choosingPro = false
+                    compareWith = pro
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L("Cancel", "取消")) { choosingPro = false }
+                    }
+                }
+            }
+        }
+        .navigationDestination(item: $compareWith) { pro in
+            if let compare = CompareModel(mine: model.recording, swing: model.selected, pro: pro) {
+                CompareView(model: compare, proName: pro.info.name)
+            } else {
+                ContentUnavailableView(L("Can't compare", "无法对比"), systemImage: "exclamationmark.triangle",
+                                       description: Text(L("One of the swings has too few positions.",
+                                                           "其中一杆找到的位置太少。")))
+            }
+        }
+        .onDisappear { model.stopGuide(); model.player.pause() }
         .preferredColorScheme(.dark)
     }
 
@@ -412,7 +649,14 @@ struct ReplayView: View {
             .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            if model.currentPosition == .p4, let club = model.topClub {
+            if model.guiding {
+                if let zoom = model.guideZoom, let stop = model.guideStop {
+                    GuideZoomInset(image: zoom, title: stop.stage.title(language))
+                        .padding(10)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity))
+                }
+            } else if model.currentPosition == .p4, let club = model.topClub {
                 TopClubInset(club: club, handedness: model.analysis?.handedness ?? handedness, language: language)
                     .padding(10)
                     .allowsHitTesting(false)
@@ -452,7 +696,22 @@ struct ReplayView: View {
             Button { model.step(frames: 1) } label: { Image(systemName: "forward.frame.fill") }
                 .accessibilityLabel(L("Forward one frame", "前进一帧"))
             Spacer()
-            Color.clear.frame(width: 58, height: 36)
+            Button {
+                if model.guiding {
+                    model.stopGuide()
+                } else {
+                    model.startGuide(language: language, voice: guideVoice)
+                }
+            } label: {
+                Image(systemName: model.guiding ? "stop.fill" : "wand.and.stars")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 58, height: 34)
+                    .background(model.guiding ? Color.accentColor.opacity(0.3) : Color(uiColor: .tertiarySystemFill),
+                                in: Capsule())
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .disabled(model.analysis == nil)
+            .accessibilityLabel(model.guiding ? L("Stop guided replay", "停止引导回放") : L("Guided replay", "引导回放"))
         }
         .font(.title2)
         .foregroundStyle(.primary)
@@ -551,7 +810,7 @@ struct PositionSlider: View {
                 }
             }
             .frame(height: 8)
-            Slider(value: Binding(get: { model.currentTime }, set: { model.seek(to: $0) }),
+            Slider(value: Binding(get: { model.currentTime }, set: { model.scrub(to: $0) }),
                    in: 0...max(model.duration, 0.01))
         }
     }

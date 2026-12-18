@@ -25,6 +25,7 @@ struct SyntheticSwing {
         static let bentLeadArm = Faults(rawValue: 1 << 9)    // face-on
         static let flyingElbow = Faults(rawValue: 1 << 10)   // DTL: trail elbow above the lead elbow at the top
         static let narrowTriangle = Faults(rawValue: 1 << 11) // DTL: elbows fold together at the top
+        static let earlyHeadUp = Faults(rawValue: 1 << 12)   // head comes up right after impact, before P8
     }
 
     static let aspect: CGFloat = 9.0 / 16.0
@@ -229,6 +230,9 @@ struct SyntheticSwing {
             if faults.contains(.headDip) {
                 for j in headJoints { p[j]!.y += 0.025 * ramp(t, takeaway, top) }
             }
+            if faults.contains(.earlyHeadUp) {
+                for j in headJoints { p[j]!.y -= 0.04 * ramp(t, impact, impact + 0.04) }
+            }
             if faults.contains(.lunge) {
                 for j in headJoints { p[j]!.x += 0.035 * ramp(t, top, impact) }
             }
@@ -250,7 +254,8 @@ struct SyntheticSwing {
                 e.x += 0.01
             }
             // Down the line the arms make a triangle at the top (like the
-            // reference swing): elbows about 0.29 H apart, trail elbow a little lower.
+            // reference swing): elbows about 0.29 H apart, trail elbow lower, pointing
+            // down and back like the pros (about 45° on camera).
             if view == .downTheLine, scenario == .fullSwing {
                 let w = ramp(t, takeaway, top) - ramp(t, top, impact)
                 let spread: CGFloat = faults.contains(.narrowTriangle) ? 0.02 : 0.07
@@ -260,7 +265,7 @@ struct SyntheticSwing {
                     e.x += spread * w
                 } else {
                     e.x -= spread * w
-                    e.y += (faults.contains(.flyingElbow) ? -0.05 : 0.012) * w
+                    e.y += (faults.contains(.flyingElbow) ? -0.05 : 0.04) * w
                 }
             }
             p[elbow] = e

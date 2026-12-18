@@ -38,6 +38,8 @@ struct OverlayLine {
         case segment(from: CGPoint, to: CGPoint)
         /// A closed outline through the points, lightly filled.
         case polygon([CGPoint])
+        /// A rectangle outline (the head box).
+        case box(CGRect)
     }
 
     var shape: Shape
@@ -72,6 +74,36 @@ struct OverlayLine {
               let w = pose.point(handedness.leadWrist) ?? pose.hands, w.y < s.y else { return nil }
         let end = CGPoint(x: s.x + (s.x - w.x) * 0.8, y: s.y + (s.y - w.y) * 0.8)
         return OverlayLine(shape: .segment(from: w, to: end), color: .yellow, width: 2)
+    }
+
+    /// The shoulder line at the top, from the lead shoulder through the trail
+    /// shoulder and on as far as the hands: the lead arm should lie along it.
+    static func shoulderLine(_ pose: BodyPose?, handedness: Handedness) -> OverlayLine? {
+        guard let pose, let lead = pose.point(handedness.leadShoulder), let trail = pose.point(handedness.trailShoulder),
+              let w = pose.point(handedness.leadWrist) ?? pose.hands else { return nil }
+        let dx = trail.x - lead.x, dy = trail.y - lead.y
+        let length = hypot(dx, dy), reach = hypot(w.x - lead.x, w.y - lead.y)
+        guard length > 0.01 else { return nil }
+        let k = max(1, reach / length) * 1.1
+        return OverlayLine(shape: .segment(from: lead, to: CGPoint(x: lead.x + dx * k, y: lead.y + dy * k)),
+                           color: .white, width: 2)
+    }
+
+    /// The room for the hands, down the line: an orange bar at knee height
+    /// from the trail knee to the hands, and a white tick where the hands
+    /// were at address (the same distance from the knee).
+    static func gripKnee(_ pose: BodyPose?, analysis a: SwingAnalysis) -> [OverlayLine] {
+        guard a.angle == .downTheLine, let pose, let hands = pose.hands,
+              let knee = pose.point(a.handedness.trailKnee), let address = a.address,
+              let start = SwingMetric.gripKneeGap(address, a), start > SwingMetric.minAddressGap else { return [] }
+        let aspect = CGFloat(a.aspect), h = CGFloat(a.bodyHeight)
+        let setupX = knee.x + CGFloat(start * a.towardBall) * h / aspect
+        let tick = 0.015
+        return [
+            OverlayLine(shape: .segment(from: knee, to: CGPoint(x: hands.x, y: knee.y)), color: .orange, width: 3),
+            OverlayLine(shape: .segment(from: CGPoint(x: setupX, y: knee.y - tick), to: CGPoint(x: setupX, y: knee.y + tick)),
+                        color: .white, width: 2),
+        ]
     }
 
     /// Live, the triangle shows only while the hands are up near the top
@@ -110,14 +142,26 @@ struct OverlayLine {
         return OverlayLine(shape: .segment(from: a, to: b), color: .pink, width: 2)
     }
 
+    /// The head box: yellow while the head stays in it, red once it has left
+    /// before the release (P8). After the release the head may come up, so it
+    /// goes back to yellow. Without a time (live), it is yellow throughout.
+    static func headBox(_ box: HeadBox?, pose: BodyPose?, time: TimeInterval? = nil,
+                        freeAfter: TimeInterval? = nil) -> OverlayLine? {
+        guard let box else { return nil }
+        var out = false
+        if let time, let pose, time < (freeAfter ?? .infinity), box.contains(pose) == false { out = true }
+        return OverlayLine(shape: .box(box.rect), color: out ? .red : .yellow, width: 2)
+    }
+
     /// The checkpoint lines for a golfer's address pose.
     ///
     /// Down the line (from your reference image): the address shaft plane from
     /// the ball up through the hands (needs the ball), the vertical line up from
     /// the trail ankle (hands sit on it at the top), plus the hip line and head height.
     /// Face-on: the head and pelvis start positions.
-    static func reference(address: BodyPose, angle: CameraAngle, handedness: Handedness, ball: CGPoint?) -> [OverlayLine] {
-        let g = ReferenceGeometry(address: address, handedness: handedness, ball: ball)
+    static func reference(address: BodyPose, angle: CameraAngle, handedness: Handedness, ball: CGPoint?,
+                          aspect: CGFloat? = nil) -> [OverlayLine] {
+        let g = ReferenceGeometry(address: address, handedness: handedness, ball: ball, aspect: aspect)
         var lines: [OverlayLine] = []
         switch angle {
         case .downTheLine:
@@ -127,7 +171,8 @@ struct OverlayLine {
             if let ankle = g.trailAnkle {
                 lines.append(OverlayLine(shape: .vertical(x: ankle.x, fromY: ankle.y), color: .red))
             }
-            if let hipX = g.hipX, let ankle = g.trailAnkle {
+            // The hip line (臀线), along the back of the butt.
+            if let hipX = g.buttX ?? g.hipX, let ankle = g.trailAnkle {
                 lines.append(OverlayLine(shape: .vertical(x: hipX, fromY: ankle.y), color: .orange, dashed: true))
             }
             if let headY = g.headY {
@@ -186,6 +231,8 @@ struct SkeletonOverlay: View {
     var ball: CGPoint?
     /// A joint to mark with a dot (the lead hip, face-on).
     var marked: Joint?
+    /// Bone colour: green for you, another colour for a pro laid over you.
+    var boneColor: Color = .green
 
     /// How solid the lines are (Settings > Display), 0.15 to 1. Low by
     /// default, so the golfer shows through.
@@ -220,10 +267,15 @@ struct SkeletonOverlay: View {
                     for p in points.dropFirst() { path.addLine(to: map(p)) }
                     path.closeSubpath()
                     context.fill(path, with: .color(line.color.opacity(opacity * 0.2)))
+                case let .box(rect):
+                    let a = map(CGPoint(x: rect.minX, y: rect.minY)), b = map(CGPoint(x: rect.maxX, y: rect.maxY))
+                    path.addRect(CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
                 }
                 let style = StrokeStyle(lineWidth: line.width, lineCap: line.width > 4 ? .butt : .round, lineJoin: .round,
                                         dash: line.dashed ? [5, 4] : [])
-                context.stroke(path, with: .color(line.color.opacity(opacity)), style: style)
+                let strength: Double
+                if case .box = line.shape { strength = min(1, opacity + 0.3) } else { strength = opacity }
+                context.stroke(path, with: .color(line.color.opacity(strength)), style: style)
             }
 
             if let ball {
@@ -244,7 +296,7 @@ struct SkeletonOverlay: View {
                 bones.move(to: map(pa))
                 bones.addLine(to: map(pb))
             }
-            context.stroke(bones, with: .color(.green.opacity(opacity * 0.9)),
+            context.stroke(bones, with: .color(boneColor.opacity(opacity * 0.9)),
                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
             for (_, point) in pose.joints {
